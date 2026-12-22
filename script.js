@@ -3,9 +3,15 @@ const urlParams = new URLSearchParams(window.location.search);
 const paramL = parseInt(urlParams.get('l'));
 const MAX_SHAPES = isNaN(paramL) ? 64 : paramL;
 const paramT = parseInt(urlParams.get('t'));
-const SPAWN_INTERVAL = isNaN(paramT) ? 1500 : paramT;
+const SPAWN_INTERVAL = isNaN(paramT) ? 3000 : paramT;
 const OFFLINE_SPAWN_LIMIT = MAX_SHAPES;
 const CONTAINER = document.getElementById('game-container');
+
+function isPointInElement(el, x, y) {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
 
 class GameState {
     constructor() {
@@ -21,10 +27,7 @@ class GameState {
         return [
             { color: COLORS[0], sides: 2, attributes: ["spawner"] },
             { color: COLORS[1], sides: 2, attributes: ["spawner"] },
-            { color: COLORS[2], sides: 2, attributes: ["spawner"] },
-            null,
-            null,
-            null
+            { color: COLORS[2], sides: 2, attributes: ["spawner"] }
         ];
     }
 
@@ -60,6 +63,22 @@ class GameState {
         state.stats = data.stats ?? {};
         state.lastActiveTime = data.lastActiveTime ?? null;
         state.rngSlots = data.rngSlots ?? state.getDefaultSlots();
+        if (state.rngSlots.length > 3) {
+            state.rngSlots.slice(3).forEach(slot => {
+                if (slot) {
+                    state.shapes.push({
+                        id: Math.random().toString(36).substr(2, 9),
+                        x: 100 + Math.random() * 200,
+                        y: 100 + Math.random() * 200,
+                        color: slot.color,
+                        sides: slot.sides,
+                        attributes: [...(slot.attributes || [])]
+                    });
+                }
+            });
+            state.rngSlots = state.rngSlots.slice(0, 3);
+        }
+        while (state.rngSlots.length < 3) state.rngSlots.push(null);
         state.hexSlot = data.hexSlot ?? null;
         return state;
     }
@@ -265,20 +284,22 @@ class RNG {
     }
 
     checkDrop(x, y) {
-        if (!this.overlay || this.overlay.classList.contains('hidden')) return -1;
+        const panelOpen = this.overlay && !this.overlay.classList.contains('hidden');
+        const onPanel = panelOpen && isPointInElement(this.overlay, x, y);
+        const onButton = isPointInElement(this.diceBtn, x, y);
+        if (!onPanel && !onButton) return -1;
 
-        const slotElements = this.overlay.querySelectorAll('.rng-slot');
-        for (let i = 0; i < slotElements.length; i++) {
-            // Only consider empty slots
-            if (this.state.rngSlots[i] !== null) continue;
-
-            const rect = slotElements[i].getBoundingClientRect();
-            if (x >= rect.left && x <= rect.right &&
-                y >= rect.top && y <= rect.bottom) {
-                return i;
+        if (onPanel) {
+            // Prefer the specific empty slot under the pointer
+            const slotElements = this.overlay.querySelectorAll('.rng-slot');
+            for (let i = 0; i < slotElements.length; i++) {
+                if (this.state.rngSlots[i] !== null) continue;
+                if (isPointInElement(slotElements[i], x, y)) return i;
             }
         }
-        return -1;
+        // Anywhere else on the panel or button: first empty slot
+        const firstEmpty = this.state.rngSlots.indexOf(null);
+        return firstEmpty === -1 ? -2 : firstEmpty;
     }
 
     clearSlot(index) {
@@ -365,14 +386,9 @@ class SpawnerUI {
     }
 
     checkDrop(x, y) {
-        if (!this.overlay || this.overlay.classList.contains('hidden')) return false;
-
-        const slot = this.overlay.querySelector('.shadow-slot') || this.overlay.querySelector('.preview-shape');
-        if (!slot) return false;
-
-        const rect = slot.getBoundingClientRect();
-        return (x >= rect.left && x <= rect.right &&
-            y >= rect.top && y <= rect.bottom);
+        const panelOpen = this.overlay && !this.overlay.classList.contains('hidden');
+        if (panelOpen && isPointInElement(this.overlay, x, y)) return true;
+        return isPointInElement(this.btn, x, y);
     }
 
     render() {
@@ -456,6 +472,9 @@ class Game {
         this.draggedShape = null;
         this.dragPointerId = null;
         this.dragOffset = { x: 0, y: 0 };
+        this.dragStart = null;   // board position a drag began at, for refused drops
+        this.dragSource = null;  // slot/forge a shape was pulled from, for refused drops
+        this.pendingExtraction = null; // panel shape pressed but not yet dragged
 
         this.rng = new RNG(this.state, (idx, e) => this.onRngShapeDown(idx, e));
 
@@ -522,7 +541,7 @@ class Game {
         }, SPAWN_INTERVAL);
     }
 
-    spawnShape(x, y, color, sides = 2, attributes = []) {
+    spawnShape(x, y, color, sides = 2, attributes = [], checkMerge = true) {
         if (x === undefined) {
             x = Math.random() * (window.innerWidth - 100);
         }
@@ -548,7 +567,7 @@ class Game {
         this.runtimeShapes.set(id, shape);
 
         this.counter.updateDisplay(this.state.shapes.length);
-        this.checkMerge(shape);
+        if (checkMerge) this.checkMerge(shape);
         return shape;
     }
 
@@ -560,13 +579,16 @@ class Game {
         const diff = now - lastActive;
         const spawnsNeeded = Math.floor(diff / SPAWN_INTERVAL);
         if (spawnsNeeded <= 2) return; // Skip if too few spawns needed
-        const loopCount = Math.min(spawnsNeeded, OFFLINE_SPAWN_LIMIT);
-
-        for (let i = 0; i < loopCount; i++) {
+        // Simulate ticks, but cap by shapes spawned rather than rolls made,
+        // so an empty slot doesn't eat into the offline allowance.
+        let spawned = 0;
+        const maxIterations = Math.min(spawnsNeeded, OFFLINE_SPAWN_LIMIT * 10);
+        for (let i = 0; i < maxIterations && spawned < OFFLINE_SPAWN_LIMIT; i++) {
             if (this.state.shapes.length >= MAX_SHAPES) break;
             const spawnSlot = this.rng.roll();
             if (spawnSlot) {
                 this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides);
+                spawned++;
                 // Consume spawn slot if not spawner
                 if (!spawnSlot.attributes.includes('spawner')) {
                     this.rng.clearSlot(spawnSlot.index);
@@ -578,27 +600,58 @@ class Game {
         StorageService.save(this.state.toJSON());
     }
 
+    // Pressing a shape in a panel only starts an extraction once the pointer
+    // actually drags, so a tap doesn't pull the shape out by accident.
     onRngShapeDown(slotIndex, e) {
-        const slot = this.state.rngSlots[slotIndex];
-        if (!slot) return;
+        if (this.draggedShape || this.pendingExtraction) return;
+        if (!this.state.rngSlots[slotIndex]) return;
+        this.pendingExtraction = {
+            type: 'rng', index: slotIndex,
+            startX: e.clientX, startY: e.clientY, pointerId: e.pointerId
+        };
+    }
 
-        // Consume Slot
-        this.rng.clearSlot(slotIndex);
+    onSpawnerShapeDown(e) {
+        if (this.draggedShape || this.pendingExtraction) return;
+        if (!this.state.hexSlot) return;
+        this.pendingExtraction = {
+            type: 'forge',
+            startX: e.clientX, startY: e.clientY, pointerId: e.pointerId
+        };
+    }
 
-        // Spawn Shape at Cursor
-        // Center the shape on the cursor (width/height is 80, so radius 40)
-        const x = e.clientX - 40;
-        const y = e.clientY - 40;
-        const shape = this.spawnShape(x, y, slot.color, slot.sides, slot.attributes);
+    beginExtraction(e) {
+        const pending = this.pendingExtraction;
+        this.pendingExtraction = null;
 
-        // Initiate Drag
+        let slot;
+        if (pending.type === 'rng') {
+            slot = this.state.rngSlots[pending.index];
+            if (!slot) return;
+            this.rng.clearSlot(pending.index);
+            this.dragSource = { type: 'rng', index: pending.index };
+        } else {
+            slot = this.state.hexSlot;
+            if (!slot) return;
+            this.state.hexSlot = null;
+            this.spawnerUI.render();
+            StorageService.save(this.state.toJSON());
+            this.dragSource = { type: 'forge' };
+        }
+
+        // Spawn at the cursor without a merge check, so picking a shape up
+        // can't merge it before the player has even moved it.
+        const shape = this.spawnShape(
+            e.clientX - 40, e.clientY - 40,
+            slot.color, slot.sides, [...(slot.attributes || [])], false
+        );
+
         this.draggedShape = shape;
         this.dragPointerId = e.pointerId;
-        this.dragOffset = { x: 40, y: 40 }; // Center offset
-
+        this.dragOffset = { x: 40, y: 40 };
+        this.dragStart = null;
         shape.element.style.transition = 'none';
         shape.element.style.zIndex = '3000';
-
         try {
             shape.element.setPointerCapture(e.pointerId);
         } catch (err) {
@@ -606,33 +659,62 @@ class Game {
         }
     }
 
-    onSpawnerShapeDown(e) {
-        const slot = this.state.hexSlot;
-        if (!slot) return;
-
-        // Consume Slot
-        this.state.hexSlot = null;
-        this.spawnerUI.render();
-        StorageService.save(this.state.toJSON());
-
-        // Spawn Shape at Cursor
-        const x = e.clientX - 40;
-        const y = e.clientY - 40;
-        const shape = this.spawnShape(x, y, slot.color, slot.sides, slot.attributes);
-
-        // Initiate Drag
-        this.draggedShape = shape;
-        this.dragPointerId = e.pointerId;
-        this.dragOffset = { x: 40, y: 40 };
-
-        shape.element.style.transition = 'none';
-        shape.element.style.zIndex = '3000';
-
-        try {
-            shape.element.setPointerCapture(e.pointerId);
-        } catch (err) {
-            console.warn('Failed to capture pointer', err);
+    // A refused drop (occupied forge, no empty slot, wrong shape for the
+    // forge) puts the shape back where the drag started instead of
+    // destroying anything or leaving it hidden under a panel.
+    returnDraggedShape() {
+        const shape = this.draggedShape;
+        if (this.dragSource) {
+            const slotData = {
+                color: shape.color,
+                sides: shape.sides,
+                attributes: [...shape.attributes]
+            };
+            if (this.dragSource.type === 'rng' && this.state.rngSlots[this.dragSource.index] === null) {
+                this.state.rngSlots[this.dragSource.index] = slotData;
+                this.rng.render();
+                this.removeShape(shape);
+                return;
+            }
+            if (this.dragSource.type === 'forge' && this.state.hexSlot === null) {
+                this.state.hexSlot = slotData;
+                this.spawnerUI.render();
+                this.removeShape(shape);
+                return;
+            }
         }
+        if (this.dragStart) {
+            shape.setPosition(this.dragStart.x, this.dragStart.y);
+            const shapeData = this.state.shapes.find(d => d.id === shape.id);
+            if (shapeData) {
+                shapeData.x = this.dragStart.x;
+                shapeData.y = this.dragStart.y;
+            }
+        }
+        StorageService.save(this.state.toJSON());
+    }
+
+    removeShape(shape) {
+        shape.destroy();
+        this.runtimeShapes.delete(shape.id);
+        const idx = this.state.shapes.findIndex(d => d.id === shape.id);
+        if (idx > -1) this.state.shapes.splice(idx, 1);
+        StorageService.save(this.state.toJSON());
+        this.counter.updateDisplay(this.state.shapes.length);
+    }
+
+    updateDropHighlights(x, y) {
+        const rngTarget = this.rng.checkDrop(x, y) !== -1;
+        const forgeTarget = this.spawnerUI.checkDrop(x, y);
+        this.rng.diceBtn.classList.toggle('drop-hover', rngTarget);
+        this.rng.overlay.classList.toggle('drop-hover', rngTarget);
+        this.spawnerUI.btn.classList.toggle('drop-hover', forgeTarget);
+        this.spawnerUI.overlay.classList.toggle('drop-hover', forgeTarget);
+    }
+
+    clearDropHighlights() {
+        [this.rng.diceBtn, this.rng.overlay, this.spawnerUI.btn, this.spawnerUI.overlay]
+            .forEach(el => el && el.classList.remove('drop-hover'));
     }
 
     onPointerDown(e) {
@@ -653,6 +735,9 @@ class Game {
             this.dragOffset.y = e.clientY - rect.top;
 
 
+            this.dragStart = { x: this.draggedShape.x, y: this.draggedShape.y };
+            this.dragSource = null;
+
             // Remove transitions during drag for responsiveness
             this.draggedShape.element.style.transition = 'none';
             this.draggedShape.element.style.zIndex = '3000';
@@ -663,8 +748,15 @@ class Game {
     }
 
     onPointerMove(e) {
+        if (this.pendingExtraction && e.pointerId === this.pendingExtraction.pointerId) {
+            const dx = e.clientX - this.pendingExtraction.startX;
+            const dy = e.clientY - this.pendingExtraction.startY;
+            if (Math.hypot(dx, dy) < 10) return;
+            this.beginExtraction(e);
+        }
         if (!this.draggedShape) return;
         if (e.pointerId !== this.dragPointerId) return;
+        this.updateDropHighlights(e.clientX, e.clientY);
 
         const x = e.clientX - this.dragOffset.x;
         const y = e.clientY - this.dragOffset.y;
@@ -680,70 +772,71 @@ class Game {
     }
 
     onPointerUp(e) {
+        // A tap on a panel shape that never became a drag: nothing happens.
+        if (this.pendingExtraction && e.pointerId === this.pendingExtraction.pointerId) {
+            this.pendingExtraction = null;
+            return;
+        }
         if (!this.draggedShape) return;
         if (e.pointerId !== this.dragPointerId) return;
+
+        this.clearDropHighlights();
 
         // Restore transition
         this.draggedShape.element.style.transition = '';
         this.draggedShape.element.style.zIndex = '';
 
-        // Check Drop on RNG Slot
+        const finishDrag = () => {
+            this.draggedShape = null;
+            this.dragPointerId = null;
+            this.dragStart = null;
+            this.dragSource = null;
+        };
+
+        // Drop on the RNG panel or dice button: stock the shape in a slot
         const dropSlotIndex = this.rng.checkDrop(e.clientX, e.clientY);
-        if (dropSlotIndex !== -1) {
-            // Update Slot
+        if (dropSlotIndex >= 0) {
             this.state.rngSlots[dropSlotIndex] = {
                 color: this.draggedShape.color,
                 sides: this.draggedShape.sides,
-                attributes: this.draggedShape.attributes
+                attributes: [...this.draggedShape.attributes]
             };
             this.rng.render();
-
-            // Destroy Shape (Sacrifice)
-            this.draggedShape.destroy();
-            this.runtimeShapes.delete(this.draggedShape.id);
-            const idx = this.state.shapes.findIndex(s => s.id === this.draggedShape.id);
-            if (idx > -1) this.state.shapes.splice(idx, 1);
-
-            StorageService.save(this.state.toJSON());
-            this.counter.updateDisplay(this.state.shapes.length);
-
-            this.draggedShape = null;
-            this.dragPointerId = null;
+            this.removeShape(this.draggedShape);
+            finishDrag();
+            return;
+        }
+        if (dropSlotIndex === -2) {
+            // On the panel/button but every slot is full
+            this.returnDraggedShape();
+            finishDrag();
             return;
         }
 
-        // Check Drop on Spawner Slot
-        if (this.spawnerUI.checkDrop(e.clientX, e.clientY) && this.draggedShape.sides === 6) {
-            // Update Slot with initial Hex Data
-            this.state.hexSlot = {
-                color: this.draggedShape.color,
-                sides: this.draggedShape.sides,
-                attributes: this.draggedShape.attributes
-            };
-            this.spawnerUI.render();
-
-            // Trigger Animation Sequence
-            this.spawnerUI.animateConversion();
-
-            // Destroy Shape
-            this.draggedShape.destroy();
-            this.runtimeShapes.delete(this.draggedShape.id);
-            const idx = this.state.shapes.findIndex(s => s.id === this.draggedShape.id);
-            if (idx > -1) this.state.shapes.splice(idx, 1);
-
-            StorageService.save(this.state.toJSON());
-            this.counter.updateDisplay(this.state.shapes.length);
-
-            this.draggedShape = null;
-            this.dragPointerId = null;
+        // Drop on the forge panel or hexagon button
+        if (this.spawnerUI.checkDrop(e.clientX, e.clientY)) {
+            if (this.draggedShape.sides === 6 && this.state.hexSlot === null) {
+                this.state.hexSlot = {
+                    color: this.draggedShape.color,
+                    sides: this.draggedShape.sides,
+                    attributes: [...this.draggedShape.attributes]
+                };
+                this.spawnerUI.render();
+                this.spawnerUI.animateConversion();
+                this.removeShape(this.draggedShape);
+            } else {
+                // Not a hexagon, or the forge is already occupied:
+                // refuse the drop rather than overwriting what's in there.
+                this.returnDraggedShape();
+            }
+            finishDrag();
             return;
         }
 
         // Check Merges
         this.checkMerge(this.draggedShape);
-
-        this.draggedShape = null;
-        this.dragPointerId = null;
+        StorageService.save(this.state.toJSON());
+        finishDrag();
     }
 
     checkMerge(shape) {
@@ -821,6 +914,8 @@ class Game {
         // Save once
         StorageService.save(this.state.toJSON());
 
+        this.rng.render();
+        this.spawnerUI.render();
         this.counter.updateDisplay(0);
         // Refresh UI if needed
         if (this.counter.overlay && !this.counter.overlay.classList.contains('hidden')) {

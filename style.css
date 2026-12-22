@@ -533,3 +533,15 @@ p {
     background: linear-gradient(135deg, rgba(0, 0, 0, 0.6) 0%, rgba(255, 255, 255, 0.05) 100%);
     pointer-events: none;
 }
+/* Highlight panel/button drop targets while dragging a shape over them */
+#dice-btn.drop-hover,
+#hexagon-btn.drop-hover {
+    opacity: 1;
+    filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.9));
+}
+
+#rng-overlay.drop-hover,
+#spawner-overlay.drop-hover {
+    border-color: rgba(255, 255, 255, 0.85);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45), 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+}
