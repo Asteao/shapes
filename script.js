@@ -382,14 +382,38 @@ class SpawnerUI {
         this.onShapeDown = onShapeDown;
         this.btn = document.getElementById('hexagon-btn');
         this.overlay = document.getElementById('spawner-overlay');
+        this.converting = false;
 
         if (this.btn && this.overlay) {
             this.btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                this.toggle();
+                this.onButtonPress();
             });
         }
         this.render();
+    }
+
+    // A hexagon sitting in the forge hasn't converted yet. The corner
+    // button pulses to say so, and pressing it is the second step that
+    // actually converts it. Otherwise the button just toggles the panel.
+    get awaitingConversion() {
+        return !this.converting && this.state.hexSlot && this.state.hexSlot.sides === 6;
+    }
+
+    updatePulse() {
+        if (this.btn) this.btn.classList.toggle('pulsing', !!this.awaitingConversion);
+    }
+
+    onButtonPress() {
+        if (this.awaitingConversion) {
+            // Open the panel so the conversion animation is visible,
+            // and leave it open afterwards.
+            this.render();
+            this.overlay.classList.remove('hidden');
+            this.animateConversion();
+        } else {
+            this.toggle();
+        }
     }
 
     toggle() {
@@ -408,6 +432,7 @@ class SpawnerUI {
     }
 
     render() {
+        this.updatePulse();
         if (!this.overlay) return;
         this.overlay.innerHTML = '';
 
@@ -446,7 +471,10 @@ class SpawnerUI {
 
     animateConversion() {
         const shapeDiv = this.overlay.querySelector('.preview-shape');
-        if (!shapeDiv) return;
+        const slot = this.state.hexSlot;
+        if (!shapeDiv || !slot || this.converting) return;
+        this.converting = true;
+        this.updatePulse();
 
         // Step 1: Morph to Circle
         // We force a reflow if needed, but usually just adding class works.
@@ -463,15 +491,18 @@ class SpawnerUI {
 
         // Step 3: Finalize State (after border growth, 500ms more)
         setTimeout(() => {
-            if (this.state.hexSlot) {
-                this.state.hexSlot.sides = 2; // Becomes Circle
-                if (!this.state.hexSlot.attributes) this.state.hexSlot.attributes = [];
-                if (!this.state.hexSlot.attributes.includes('spawner')) {
-                    this.state.hexSlot.attributes.push('spawner');
+            this.converting = false;
+            // Only convert if the same hexagon is still in the forge;
+            // it may have been dragged back out mid-animation.
+            if (this.state.hexSlot === slot) {
+                slot.sides = 2; // Becomes Circle
+                if (!slot.attributes) slot.attributes = [];
+                if (!slot.attributes.includes('spawner')) {
+                    slot.attributes.push('spawner');
                 }
                 StorageService.save(this.state.toJSON());
-                this.render(); // Re-render to ensure state consistency
             }
+            this.render(); // Re-render to ensure state consistency
         }, 1200);
     }
 }
@@ -650,6 +681,7 @@ class Game {
             slot = this.state.hexSlot;
             if (!slot) return;
             this.state.hexSlot = null;
+            this.spawnerUI.converting = false;
             this.spawnerUI.render();
             StorageService.save(this.state.toJSON());
             this.dragSource = { type: 'forge' };
@@ -837,8 +869,9 @@ class Game {
                     sides: this.draggedShape.sides,
                     attributes: [...this.draggedShape.attributes]
                 };
+                // The hexagon waits in the forge, button pulsing, until
+                // the player presses the corner hex to convert it.
                 this.spawnerUI.render();
-                this.spawnerUI.animateConversion();
                 this.removeShape(this.draggedShape);
             } else {
                 // Not a hexagon, or the forge is already occupied:
