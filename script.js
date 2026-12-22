@@ -1154,3 +1154,14 @@ document.addEventListener('click', (e) => {
         menuDropdown.classList.add('hidden');
     }
 });
+
+// Progressive Web App: lets the game be added to the home screen and
+// played offline. The service worker caches the app shell; game state
+// already lives in localStorage.
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js').catch(() => {
+            // Offline support is a bonus; the game works without it.
+        });
+    });
+}
