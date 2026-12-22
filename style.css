@@ -418,6 +418,11 @@ p {
     justify-content: center;
     align-items: center;
     filter: drop-shadow(0 0 5px rgba(0, 0, 0, 0.5));
+    /* Same as board shapes: without this, a touch drag starting on a
+       panel shape is taken over by the browser as a scroll gesture,
+       which cancels the pointer stream mid-drag. */
+    touch-action: none;
+    cursor: grab;
 }
 
 /* Pulse Animation for RNG Slots */

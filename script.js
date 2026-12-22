@@ -655,7 +655,7 @@ class Game {
         CONTAINER.addEventListener('pointerdown', (e) => this.onPointerDown(e));
         window.addEventListener('pointermove', (e) => this.onPointerMove(e));
         window.addEventListener('pointerup', (e) => this.onPointerUp(e));
-        window.addEventListener('pointercancel', (e) => this.onPointerUp(e));
+        window.addEventListener('pointercancel', (e) => this.onPointerCancel(e));
 
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
@@ -764,6 +764,7 @@ class Game {
     // Pressing a shape in a panel only starts an extraction once the pointer
     // actually drags, so a tap doesn't pull the shape out by accident.
     onRngShapeDown(slotIndex, e) {
+        this.recoverStaleDrag(e);
         if (this.draggedShape || this.pendingExtraction) return;
         if (!this.state.rngSlots[slotIndex]) return;
         this.pendingExtraction = {
@@ -773,6 +774,7 @@ class Game {
     }
 
     onSpawnerShapeDown(e) {
+        this.recoverStaleDrag(e);
         if (this.draggedShape || this.pendingExtraction) return;
         if (!this.state.hexSlot) return;
         this.pendingExtraction = {
@@ -782,6 +784,7 @@ class Game {
     }
 
     onTrashShapeDown(e) {
+        this.recoverStaleDrag(e);
         if (this.draggedShape || this.pendingExtraction) return;
         if (!this.state.trashSlot) return;
         this.pendingExtraction = {
@@ -905,7 +908,47 @@ class Game {
             .forEach(el => el && el.classList.remove('drop-hover'));
     }
 
+    // Abandon the current drag, putting the shape back where it came
+    // from, and clear all drag state so the game can't get stuck
+    // thinking a drag is still in progress.
+    cancelDrag() {
+        this.pendingExtraction = null;
+        if (!this.draggedShape) return;
+        this.clearDropHighlights();
+        this.draggedShape.element.style.transition = '';
+        this.draggedShape.element.style.zIndex = '';
+        this.returnDraggedShape();
+        this.draggedShape = null;
+        this.dragPointerId = null;
+        this.dragStart = null;
+        this.dragSource = null;
+    }
+
+    onPointerCancel(e) {
+        if (this.pendingExtraction && e.pointerId === this.pendingExtraction.pointerId) {
+            this.pendingExtraction = null;
+            return;
+        }
+        if (this.draggedShape && e.pointerId === this.dragPointerId) {
+            this.cancelDrag();
+        }
+    }
+
+    // A fresh primary pointerdown while a drag is supposedly in
+    // progress means that drag's pointerup/cancel never arrived
+    // (e.g. the browser took the gesture over). Recover instead
+    // of ignoring every touch from then on.
+    recoverStaleDrag(e) {
+        if (this.draggedShape && e.isPrimary && e.pointerId !== this.dragPointerId) {
+            this.cancelDrag();
+        }
+        if (this.pendingExtraction && e.isPrimary && e.pointerId !== this.pendingExtraction.pointerId) {
+            this.pendingExtraction = null;
+        }
+    }
+
     onPointerDown(e) {
+        this.recoverStaleDrag(e);
         // Ignore if already dragging
         if (this.draggedShape) return;
 
