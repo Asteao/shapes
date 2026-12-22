@@ -21,6 +21,7 @@ class GameState {
         this.lastActiveTime = null;
         this.rngSlots = this.getDefaultSlots();
         this.hexSlot = null;
+        this.trashSlot = null;
     }
 
     getDefaultSlots() {
@@ -43,6 +44,7 @@ class GameState {
         this.lastActiveTime = null;
         this.rngSlots = this.getDefaultSlots();
         this.hexSlot = null;
+        this.trashSlot = null;
     }
 
     toJSON() {
@@ -52,7 +54,8 @@ class GameState {
             stats: this.stats,
             lastActiveTime: this.lastActiveTime,
             rngSlots: this.rngSlots,
-            hexSlot: this.hexSlot
+            hexSlot: this.hexSlot,
+            trashSlot: this.trashSlot
         };
     }
 
@@ -80,6 +83,7 @@ class GameState {
         }
         while (state.rngSlots.length < 3) state.rngSlots.push(null);
         state.hexSlot = data.hexSlot ?? null;
+        state.trashSlot = data.trashSlot ?? null;
 
         // Green was replaced by yellow as a base colour; rename it in
         // existing saves so boards, slots and stats carry over.
@@ -89,6 +93,7 @@ class GameState {
         state.shapes.forEach(renameGreen);
         state.rngSlots.forEach(renameGreen);
         renameGreen(state.hexSlot);
+        renameGreen(state.trashSlot);
         if (state.stats.green) {
             state.stats.yellow = state.stats.yellow || {};
             Object.entries(state.stats.green).forEach(([sides, count]) => {
@@ -507,6 +512,114 @@ class SpawnerUI {
     }
 }
 
+
+class TrashUI {
+    constructor(state, onShapeDown) {
+        this.state = state;
+        this.onShapeDown = onShapeDown;
+        this.btn = document.getElementById('trash-btn');
+        this.overlay = document.getElementById('trash-overlay');
+        this.deleting = false;
+
+        if (this.btn && this.overlay) {
+            this.btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.onButtonPress();
+            });
+        }
+        this.render();
+    }
+
+    // Same two-step pattern as the forge: a shape sitting in the trash
+    // hasn't been deleted yet. The trash icon pulses, and pressing it
+    // deletes the shape. Otherwise the button toggles the panel.
+    get awaitingDeletion() {
+        return !this.deleting && this.state.trashSlot !== null;
+    }
+
+    updatePulse() {
+        if (this.btn) this.btn.classList.toggle('pulsing', !!this.awaitingDeletion);
+    }
+
+    onButtonPress() {
+        if (this.awaitingDeletion) {
+            // Open the panel so the deletion is visible, leave it open.
+            this.render();
+            this.overlay.classList.remove('hidden');
+            this.animateDeletion();
+        } else {
+            this.toggle();
+        }
+    }
+
+    toggle() {
+        if (this.overlay.classList.contains('hidden')) {
+            this.render();
+            this.overlay.classList.remove('hidden');
+        } else {
+            this.overlay.classList.add('hidden');
+        }
+    }
+
+    checkDrop(x, y) {
+        const panelOpen = this.overlay && !this.overlay.classList.contains('hidden');
+        if (panelOpen && isPointInElement(this.overlay, x, y)) return true;
+        return isPointInElement(this.btn, x, y);
+    }
+
+    render() {
+        this.updatePulse();
+        if (!this.overlay) return;
+        this.overlay.innerHTML = '';
+
+        if (!this.state.trashSlot) {
+            const slot = document.createElement('div');
+            slot.classList.add('trash-shadow-slot');
+            this.overlay.appendChild(slot);
+        } else {
+            const slotData = this.state.trashSlot;
+            const shapeDiv = document.createElement('div');
+            shapeDiv.classList.add('preview-shape', slotData.color);
+            if (slotData.attributes && slotData.attributes.includes('spawner')) {
+                shapeDiv.classList.add('spawner');
+            }
+            shapeDiv.addEventListener('pointerdown', (e) => {
+                e.stopPropagation();
+                if (this.onShapeDown) this.onShapeDown(e);
+            });
+            const inner = document.createElement('div');
+            inner.classList.add('shape-inner');
+            if (slotData.sides === 2) {
+                inner.style.borderRadius = '50%';
+            } else {
+                inner.style.clipPath = Shape.getPolygonClipPath(slotData.sides);
+            }
+            shapeDiv.appendChild(inner);
+            this.overlay.appendChild(shapeDiv);
+        }
+    }
+
+    animateDeletion() {
+        const shapeDiv = this.overlay.querySelector('.preview-shape');
+        const slot = this.state.trashSlot;
+        if (!slot || this.deleting) return;
+        this.deleting = true;
+        this.updatePulse();
+        if (shapeDiv) shapeDiv.classList.add('deleting');
+
+        setTimeout(() => {
+            this.deleting = false;
+            // Only delete if the same shape is still in the trash;
+            // it may have been dragged back out mid-animation.
+            if (this.state.trashSlot === slot) {
+                this.state.trashSlot = null;
+                StorageService.save(this.state.toJSON());
+            }
+            this.render();
+        }, 400);
+    }
+}
+
 class Game {
     constructor() {
         // Load saved state
@@ -527,6 +640,7 @@ class Game {
 
         this.counter = new ShapeCounter(this.state);
         this.spawnerUI = new SpawnerUI(this.state, (e) => this.onSpawnerShapeDown(e));
+        this.trashUI = new TrashUI(this.state, (e) => this.onTrashShapeDown(e));
 
 
         // Rehydrate Shapes
@@ -667,6 +781,15 @@ class Game {
         };
     }
 
+    onTrashShapeDown(e) {
+        if (this.draggedShape || this.pendingExtraction) return;
+        if (!this.state.trashSlot) return;
+        this.pendingExtraction = {
+            type: 'trash',
+            startX: e.clientX, startY: e.clientY, pointerId: e.pointerId
+        };
+    }
+
     beginExtraction(e) {
         const pending = this.pendingExtraction;
         this.pendingExtraction = null;
@@ -677,7 +800,7 @@ class Game {
             if (!slot) return;
             this.rng.clearSlot(pending.index);
             this.dragSource = { type: 'rng', index: pending.index };
-        } else {
+        } else if (pending.type === 'forge') {
             slot = this.state.hexSlot;
             if (!slot) return;
             this.state.hexSlot = null;
@@ -685,6 +808,14 @@ class Game {
             this.spawnerUI.render();
             StorageService.save(this.state.toJSON());
             this.dragSource = { type: 'forge' };
+        } else {
+            slot = this.state.trashSlot;
+            if (!slot) return;
+            this.state.trashSlot = null;
+            this.trashUI.deleting = false;
+            this.trashUI.render();
+            StorageService.save(this.state.toJSON());
+            this.dragSource = { type: 'trash' };
         }
 
         // Spawn at the cursor without a merge check, so picking a shape up
@@ -730,6 +861,12 @@ class Game {
                 this.removeShape(shape);
                 return;
             }
+            if (this.dragSource.type === 'trash' && this.state.trashSlot === null) {
+                this.state.trashSlot = slotData;
+                this.trashUI.render();
+                this.removeShape(shape);
+                return;
+            }
         }
         if (this.dragStart) {
             shape.setPosition(this.dragStart.x, this.dragStart.y);
@@ -754,14 +891,17 @@ class Game {
     updateDropHighlights(x, y) {
         const rngTarget = this.rng.checkDrop(x, y) !== -1;
         const forgeTarget = this.spawnerUI.checkDrop(x, y);
+        const trashTarget = this.trashUI.checkDrop(x, y);
         this.rng.diceBtn.classList.toggle('drop-hover', rngTarget);
         this.rng.overlay.classList.toggle('drop-hover', rngTarget);
         this.spawnerUI.btn.classList.toggle('drop-hover', forgeTarget);
         this.spawnerUI.overlay.classList.toggle('drop-hover', forgeTarget);
+        this.trashUI.btn.classList.toggle('drop-hover', trashTarget);
+        this.trashUI.overlay.classList.toggle('drop-hover', trashTarget);
     }
 
     clearDropHighlights() {
-        [this.rng.diceBtn, this.rng.overlay, this.spawnerUI.btn, this.spawnerUI.overlay]
+        [this.rng.diceBtn, this.rng.overlay, this.spawnerUI.btn, this.spawnerUI.overlay, this.trashUI.btn, this.trashUI.overlay]
             .forEach(el => el && el.classList.remove('drop-hover'));
     }
 
@@ -857,6 +997,23 @@ class Game {
         if (dropSlotIndex === -2) {
             // On the panel/button but every slot is full
             this.returnDraggedShape();
+            finishDrag();
+            return;
+        }
+
+        // Drop on the trash panel or trash button: any shape fits
+        if (this.trashUI.checkDrop(e.clientX, e.clientY)) {
+            if (this.state.trashSlot === null) {
+                this.state.trashSlot = {
+                    color: this.draggedShape.color,
+                    sides: this.draggedShape.sides,
+                    attributes: [...this.draggedShape.attributes]
+                };
+                this.trashUI.render();
+                this.removeShape(this.draggedShape);
+            } else {
+                this.returnDraggedShape();
+            }
             finishDrag();
             return;
         }
@@ -965,6 +1122,7 @@ class Game {
 
         this.rng.render();
         this.spawnerUI.render();
+        this.trashUI.render();
         this.counter.updateDisplay(0);
         // Refresh UI if needed
         if (this.counter.overlay && !this.counter.overlay.classList.contains('hidden')) {

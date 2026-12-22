@@ -535,13 +535,15 @@ p {
 }
 /* Highlight panel/button drop targets while dragging a shape over them */
 #dice-btn.drop-hover,
-#hexagon-btn.drop-hover {
+#hexagon-btn.drop-hover,
+#trash-btn.drop-hover {
     opacity: 1;
     filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.9));
 }
 
 #rng-overlay.drop-hover,
-#spawner-overlay.drop-hover {
+#spawner-overlay.drop-hover,
+#trash-overlay.drop-hover {
     border-color: rgba(255, 255, 255, 0.85);
     box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45), 0 8px 32px 0 rgba(0, 0, 0, 0.37);
 }
@@ -558,7 +560,86 @@ p {
     }
 }
 
-#hexagon-btn.pulsing {
+#hexagon-btn.pulsing,
+#trash-btn.pulsing {
     opacity: 1;
     animation: pulse-forge-btn 1s ease-in-out infinite;
+}
+
+/* Trash UI, to the right of the corner hex */
+#trash-ui-layer {
+    position: fixed;
+    bottom: 20px;
+    left: 85px;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    pointer-events: none;
+}
+
+#trash-btn {
+    pointer-events: auto;
+    background: transparent;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    width: 50px;
+    height: 50px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    color: var(--text-color);
+    transition: transform 0.1s, opacity 0.2s;
+    opacity: 0.7;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
+}
+
+#trash-btn svg {
+    width: 30px;
+    height: 30px;
+}
+
+#trash-btn:hover {
+    opacity: 1;
+}
+
+#trash-btn:active {
+    transform: scale(0.95);
+}
+
+#trash-overlay {
+    pointer-events: auto;
+    margin-bottom: 15px;
+    background: rgba(52, 46, 102, 0.92);
+    border: 1px solid var(--glass-border);
+    border-radius: 12px;
+    padding: 16px;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+    transform-origin: bottom left;
+    transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
+}
+
+#trash-overlay.hidden {
+    opacity: 0;
+    visibility: hidden;
+    transform: scale(0.95);
+    pointer-events: none;
+}
+
+.trash-shadow-slot {
+    width: 80px;
+    height: 80px;
+    border: 2px dashed rgba(255, 255, 255, 0.35);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.10);
+}
+
+/* Shape shrinks away when the pulsing trash icon is pressed */
+#trash-overlay .preview-shape.deleting {
+    transition: transform 0.35s ease-in, opacity 0.35s ease-in;
+    transform: scale(0.1) rotate(20deg);
+    opacity: 0;
 }
