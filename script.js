@@ -1,4 +1,4 @@
-const COLORS = ['red', 'blue', 'green'];
+const COLORS = ['red', 'blue', 'yellow'];
 const urlParams = new URLSearchParams(window.location.search);
 const paramL = parseInt(urlParams.get('l'));
 const MAX_SHAPES = isNaN(paramL) ? 64 : paramL;
@@ -80,6 +80,22 @@ class GameState {
         }
         while (state.rngSlots.length < 3) state.rngSlots.push(null);
         state.hexSlot = data.hexSlot ?? null;
+
+        // Green was replaced by yellow as a base colour; rename it in
+        // existing saves so boards, slots and stats carry over.
+        const renameGreen = (obj) => {
+            if (obj && obj.color === 'green') obj.color = 'yellow';
+        };
+        state.shapes.forEach(renameGreen);
+        state.rngSlots.forEach(renameGreen);
+        renameGreen(state.hexSlot);
+        if (state.stats.green) {
+            state.stats.yellow = state.stats.yellow || {};
+            Object.entries(state.stats.green).forEach(([sides, count]) => {
+                state.stats.yellow[sides] = (state.stats.yellow[sides] || 0) + count;
+            });
+            delete state.stats.green;
+        }
         return state;
     }
 }
