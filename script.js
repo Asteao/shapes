@@ -480,6 +480,7 @@ class SpawnerUI {
         if (!shapeDiv || !slot || this.converting) return;
         this.converting = true;
         this.updatePulse();
+        shapeDiv.classList.add('converting');
 
         // Step 1: Morph to Circle
         // We force a reflow if needed, but usually just adding class works.
@@ -487,14 +488,14 @@ class SpawnerUI {
         // style.css -> .morph-to-circle .shape-inner { ... }
         setTimeout(() => {
             shapeDiv.classList.add('morph-to-circle');
-        }, 50); // Small delay to ensure render painted
+        }, 20); // Small delay to ensure render painted
 
-        // Step 2: Grow Border (after morph, morph takes 500ms)
+        // Step 2: Grow Border (after morph, morph takes ~200ms)
         setTimeout(() => {
             shapeDiv.classList.add('spawner');
-        }, 600);
+        }, 220);
 
-        // Step 3: Finalize State (after border growth, 500ms more)
+        // Step 3: Finalize State (after border growth)
         setTimeout(() => {
             this.converting = false;
             // Only convert if the same hexagon is still in the forge;
@@ -508,7 +509,7 @@ class SpawnerUI {
                 StorageService.save(this.state.toJSON());
             }
             this.render(); // Re-render to ensure state consistency
-        }, 1200);
+        }, 450);
     }
 }
 
