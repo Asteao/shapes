@@ -105,6 +105,93 @@ class GameState {
     }
 }
 
+// --- Save import validation ---
+// Imported text is untrusted (it may be truncated, from an older version,
+// or not a Shapes save at all), so it is checked and normalised into a
+// fresh state before anything on the board is touched. Older saves go
+// through the same migration as load-time saves via GameState.fromJSON.
+const SAVE_COLORS = [...COLORS, 'green']; // green: pre-yellow saves
+
+function validateShapeData(data, requirePosition) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    if (!SAVE_COLORS.includes(data.color)) return null;
+    if (!Number.isInteger(data.sides) || data.sides < 2 || data.sides > 99) return null;
+    const attributes = data.attributes ?? [];
+    if (!Array.isArray(attributes) ||
+        !attributes.every(a => typeof a === 'string' && a.length <= 32)) return null;
+    const shape = { color: data.color, sides: data.sides, attributes: [...attributes] };
+    if (requirePosition) {
+        if (!Number.isFinite(data.x) || !Number.isFinite(data.y)) return null;
+        shape.id = (typeof data.id === 'string' && data.id) ? data.id
+            : Math.random().toString(36).substr(2, 9);
+        shape.x = data.x;
+        shape.y = data.y;
+    }
+    return shape;
+}
+
+function parseImportedState(text) {
+    if (typeof text !== 'string' || !text.trim()) {
+        throw new Error('Nothing to import — paste a Shapes save first.');
+    }
+    if (text.length > 200000) throw new Error('That text is too long to be a Shapes save.');
+    let data;
+    try {
+        data = JSON.parse(text.trim());
+    } catch (e) {
+        throw new Error('That does not look like a Shapes save (it is not valid save text).');
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data) ||
+        !Array.isArray(data.shapes) || data.shapes.length > 500) {
+        throw new Error('That does not look like a Shapes save (no shape list found).');
+    }
+    if (data.version !== undefined &&
+        (!Number.isInteger(data.version) || data.version < 1 || data.version > 1)) {
+        throw new Error('That save is from a newer version of Shapes than this one.');
+    }
+    const shapes = data.shapes.map(d => validateShapeData(d, true));
+    if (shapes.some(d => !d)) throw new Error('That save contains a shape this version does not understand.');
+    // Duplicate ids would collide in the runtime map; re-key any repeats.
+    const seen = new Set();
+    shapes.forEach(d => {
+        while (seen.has(d.id)) d.id = Math.random().toString(36).substr(2, 9);
+        seen.add(d.id);
+    });
+    const stats = data.stats ?? {};
+    if (!stats || typeof stats !== 'object' || Array.isArray(stats) ||
+        !Object.values(stats).every(bySides => bySides && typeof bySides === 'object' &&
+            !Array.isArray(bySides) &&
+            Object.values(bySides).every(n => Number.isFinite(n) && n >= 0))) {
+        throw new Error('That save has damaged stats.');
+    }
+    const rngSlots = data.rngSlots ?? [];
+    if (!Array.isArray(rngSlots) || rngSlots.length > 10) {
+        throw new Error('That save has damaged spawner slots.');
+    }
+    const slots = rngSlots.map(d => d === null ? null : validateShapeData(d, false));
+    if (slots.some((d, i) => rngSlots[i] !== null && !d)) {
+        throw new Error('That save has a spawner slot this version does not understand.');
+    }
+    const hexSlot = data.hexSlot == null ? null : validateShapeData(data.hexSlot, false);
+    const trashSlot = data.trashSlot == null ? null : validateShapeData(data.trashSlot, false);
+    if ((data.hexSlot != null && !hexSlot) || (data.trashSlot != null && !trashSlot)) {
+        throw new Error('That save has a forge/trash shape this version does not understand.');
+    }
+    const state = GameState.fromJSON({
+        version: data.version ?? 1,
+        shapes,
+        stats: JSON.parse(JSON.stringify(stats)),
+        // Importing is not time away from the game: no offline spawns
+        // for however long the save sat in a note somewhere.
+        lastActiveTime: Date.now(),
+        rngSlots: slots,
+        hexSlot,
+        trashSlot
+    });
+    return state;
+}
+
+
 class StorageService {
     static save(state) {
         localStorage.setItem('game_state', JSON.stringify(state));
@@ -1152,6 +1239,42 @@ class Game {
         return d < 80; // Touching if distance < diameter (or width)
     }
 
+    exportSaveText() {
+        return JSON.stringify(this.state.toJSON());
+    }
+
+    // Parse/validate only; the caller confirms before applyImportedState.
+    prepareImport(text) {
+        return parseImportedState(text);
+    }
+
+    applyImportedState(imported) {
+        this.runtimeShapes.forEach(shape => shape.destroy());
+        this.runtimeShapes.clear();
+        this.draggedShape = null;
+        this.dragPointerId = null;
+        this.pendingExtraction = null;
+        // Copy fields in place: the UI components hold a reference to
+        // this.state, so replacing the object would leave them stale.
+        this.state.version = imported.version;
+        this.state.shapes = imported.shapes;
+        this.state.stats = imported.stats;
+        this.state.lastActiveTime = imported.lastActiveTime;
+        this.state.rngSlots = imported.rngSlots;
+        this.state.hexSlot = imported.hexSlot;
+        this.state.trashSlot = imported.trashSlot;
+        StorageService.save(this.state.toJSON());
+        this.rehydrateShapes();
+        this.rng.render();
+        this.spawnerUI.render();
+        this.trashUI.render();
+        this.counter.updateDisplay(this.state.shapes.length);
+        if (this.counter.overlay && !this.counter.overlay.classList.contains('hidden')) {
+            this.counter.renderStats();
+        }
+    }
+
+
     reset() {
         // Destroy all runtime shapes
         this.runtimeShapes.forEach(shape => shape.destroy());
@@ -1190,6 +1313,41 @@ menuBtn.addEventListener('click', (e) => {
 resetBtn.addEventListener('click', (e) => {
     game.reset();
     menuDropdown.classList.add('hidden');
+});
+
+const exportBtn = document.getElementById('export-btn');
+const importBtn = document.getElementById('import-btn');
+
+exportBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    menuDropdown.classList.add('hidden');
+    const text = game.exportSaveText();
+    try {
+        await navigator.clipboard.writeText(text);
+        alert('Save copied — paste it somewhere safe to back it up or move it to another device.');
+    } catch (err) {
+        // Clipboard access can be refused (permissions, non-secure
+        // context); fall back to showing the text for manual copying.
+        prompt('Copy your Shapes save:', text);
+    }
+});
+
+importBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    menuDropdown.classList.add('hidden');
+    const text = prompt('Paste a Shapes save to import it:');
+    if (text === null) return;
+    let imported;
+    try {
+        imported = game.prepareImport(text);
+    } catch (err) {
+        alert(err.message);
+        return;
+    }
+    const ok = confirm(
+        `Replace your current game (${game.state.shapes.length} shapes) ` +
+        `with the imported save (${imported.shapes.length} shapes)?`);
+    if (ok) game.applyImportedState(imported);
 });
 
 document.addEventListener('click', (e) => {
