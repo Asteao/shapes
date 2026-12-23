@@ -45,7 +45,7 @@ the idea and the thinking around it before it evaporates.
   - In a spawner slot, any shape that isn't a spawner should pop out
     just like plain shapes do now (mixable included).
   - New colours should show in the stats.
-  - Still open: do the two mixable circles get consumed when they mix?
+  - Both mixable circles are consumed when they mix.
 
 ## Decided / intentional
 
