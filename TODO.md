@@ -51,10 +51,11 @@ the idea and the thinking around it before it evaporates.
   - Let the player export their save and import it back — for backups
     and moving between devices/browsers, since state currently lives
     only in one browser's localStorage.
-  - Open questions: file download/upload vs copy/paste text? Where in
-    the UI (the menu next to Reset)? Import should validate and confirm
-    before overwriting the current game, and handle older save versions
-    the way load-time migration already does.
+  - Copy/paste text, living in the same dropdown menu as the Reset
+    button.
+  - Import should validate and confirm before overwriting the current
+    game, and handle older save versions the way load-time migration
+    already does.
 
 ## Decided / intentional
 
