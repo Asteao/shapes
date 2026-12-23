@@ -26,6 +26,23 @@ the idea and the thinking around it before it evaporates.
     the player something (see "Decided" below).
   - Would only work on plain shapes, not spawner shapes.
 
+- [ ] **New colours by mixing.** (2026-12-23)
+  - Introduce colours beyond red/blue/yellow, achieved by mixing two
+    different colours. The mechanic can't be as simple as two
+    differently-coloured shapes touching.
+  - Idea: a new **"Mixable"** attribute, shown with a spiral pattern.
+    When two mixable circles of different colours touch, they spawn a
+    regular circle of the mixed colour, per the colour wheel
+    (red + blue = purple, blue + yellow = green, red + yellow = orange).
+  - Getting a mixable shape: when a merge would produce a 12-sided
+    shape, it instead produces a mixable circle of that colour. A
+    12-sided shape already looks close to a circle, so the wrap-around
+    reads naturally.
+  - Open questions: do the two mixable circles get consumed? What
+    happens mixing a secondary colour further (tertiaries, or mud)?
+    Can mixable combine with spawner, and what would a mixable shape in
+    a spawner slot produce? How do new colours show in stats?
+
 ## Decided / intentional
 
 Things that look like open questions but aren't — recorded so they don't
