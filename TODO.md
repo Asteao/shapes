@@ -38,10 +38,14 @@ the idea and the thinking around it before it evaporates.
     shape, it instead produces a mixable circle of that colour. A
     12-sided shape already looks close to a circle, so the wrap-around
     reads naturally.
-  - Open questions: do the two mixable circles get consumed? What
-    happens mixing a secondary colour further (tertiaries, or mud)?
-    Can mixable combine with spawner, and what would a mixable shape in
-    a spawner slot produce? How do new colours show in stats?
+  - Tertiary colours should be allowed, but the total number of colours
+    stays limited. How second-level mixing works needs more thought.
+  - Mixable should not combine with spawner — but a shape could still
+    end up with both attributes, and that case has to be accounted for.
+  - In a spawner slot, any shape that isn't a spawner should pop out
+    just like plain shapes do now (mixable included).
+  - New colours should show in the stats.
+  - Still open: do the two mixable circles get consumed when they mix?
 
 ## Decided / intentional
 
