@@ -480,7 +480,6 @@ class SpawnerUI {
         if (!shapeDiv || !slot || this.converting) return;
         this.converting = true;
         this.updatePulse();
-        shapeDiv.classList.add('converting');
 
         // Step 1: Morph to Circle
         // We force a reflow if needed, but usually just adding class works.

@@ -469,7 +469,7 @@ p {
     cursor: pointer;
     width: 50px;
     height: 50px;
-    transition: transform 0.05s, opacity 0.2s;
+    transition: transform 0.1s, opacity 0.2s;
     opacity: 0.7;
     filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
 }
@@ -479,7 +479,7 @@ p {
 }
 
 #hexagon-btn:active {
-    transform: scale(0.86);
+    transform: scale(0.95);
 }
 
 .hex-visual {
@@ -595,7 +595,7 @@ p {
     justify-content: center;
     align-items: center;
     color: var(--text-color);
-    transition: transform 0.05s, opacity 0.2s;
+    transition: transform 0.1s, opacity 0.2s;
     opacity: 0.7;
     filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
 }
@@ -610,7 +610,7 @@ p {
 }
 
 #trash-btn:active {
-    transform: scale(0.86);
+    transform: scale(0.95);
 }
 
 #trash-overlay {
@@ -649,33 +649,7 @@ p {
     opacity: 0;
 }
 
-/* Forge conversion: fast, pronounced pop while morphing to a circle */
-@keyframes forge-convert {
-    0% {
-        transform: scale(0.92);
-        filter: brightness(1.1) drop-shadow(0 0 4px rgba(255, 255, 255, 0.5));
-    }
-    35% {
-        transform: scale(1.3) rotate(-8deg);
-        filter: brightness(1.6) drop-shadow(0 0 18px rgba(255, 255, 255, 0.95));
-    }
-    60% {
-        transform: scale(0.94) rotate(4deg);
-        filter: brightness(1.3) drop-shadow(0 0 10px rgba(255, 255, 255, 0.7));
-    }
-    80% {
-        transform: scale(1.1);
-    }
-    100% {
-        transform: scale(1);
-        filter: brightness(1) drop-shadow(0 0 5px rgba(0, 0, 0, 0.5));
-    }
-}
-
-#spawner-overlay .preview-shape.converting {
-    animation: forge-convert 0.45s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-}
-
+/* Forge conversion morph, sped up */
 .morph-to-circle .shape-inner {
     transition: clip-path 0.22s ease-out, border-radius 0.22s ease-out, background 0.3s;
 }
@@ -684,10 +658,3 @@ p {
     transition: filter 0.25s ease-out;
 }
 
-/* Pressing a pulsing button should still show the press squash,
-   even though the pulse animation is running. */
-#hexagon-btn.pulsing:active,
-#trash-btn.pulsing:active {
-    animation: none;
-    transform: scale(0.86);
-}
