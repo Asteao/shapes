@@ -18,17 +18,30 @@ the idea and the thinking around it before it evaporates.
     slightly better version of the same thing. Implementation unknown;
     needs a design idea first.
 
-## Also open
+- [ ] **A downgrade mechanic.** (2026-12-23)
+  - Some way to turn a shape back into a lower-sided shape.
+  - One idea: modify the spawner slot behaviour so a plain shape stocked
+    in a slot downgrades instead of being consumed when rolled. Not sure
+    it's a great idea — it changes a behaviour that currently teaches
+    the player something (see "Decided" below).
+  - Would only work on plain shapes, not spawner shapes.
 
-- [ ] Spawner shapes merging up: two spawner circles merge into a
-  spawner triangle, which slotted would permanently produce triangles.
-  Intended endgame progression, or an exploit to prevent?
-- [ ] A stocked non-spawner shape in a spawner slot is consumed when
-  rolled, leaving an empty slot and a slower spawn rate until restocked.
-  Keep, or should something refill it?
-- [ ] Discoverability: no labels or hints for the dice, hex forge, and
-  trash buttons. Fine for the author, opaque for a first-time player.
-- [ ] A hexagon placed in the forge via the closed button can't be
-  retrieved without converting it (pressing the pulsing button is the
-  conversion step). Long-press to open the panel without converting?
-- [ ] Delete the merged `rng` branch, or keep it as a souvenir?
+## Decided / intentional
+
+Things that look like open questions but aren't — recorded so they don't
+keep getting re-raised.
+
+- **Spawner shapes merging up is intended progression.** Two spawner
+  circles merge into a spawner triangle; slotted, it permanently
+  produces triangles, and so on up the shapes. That's the upgrade path.
+- **A non-spawner shape in a spawner slot being consumed is intended.**
+  If a player experiments and stocks a plain shape, watching it get used
+  up demonstrates that plain and spawner shapes aren't the same, and
+  that the slots can be manipulated.
+- **No labels or hints, on purpose.** The player is meant to experiment
+  and discover the mechanics through observation. The feedback is in the
+  game itself: spawner slots highlight when rolled, the hex icon pulses
+  when the forge is ready, and so on.
+- **No way to close/retrieve from the forge with a hexagon in it is
+  fine.** Pressing the pulsing button converting it is acceptable; not
+  something to solve.
