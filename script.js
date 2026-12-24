@@ -130,6 +130,48 @@ function validateShapeData(data, requirePosition) {
     return shape;
 }
 
+// Exported saves are gzip-compressed and base64-encoded behind this
+// prefix, which keeps them much shorter than the raw JSON (the save is
+// mostly repeated keys, so it compresses well). Plain-JSON exports from
+// before compression still import: anything without the prefix is
+// treated as raw JSON.
+const COMPRESSED_SAVE_PREFIX = 'SHAPES1:';
+
+async function encodeSaveText(json) {
+    if (typeof CompressionStream === 'undefined') return json;
+    try {
+        const stream = new Blob([json]).stream()
+            .pipeThrough(new CompressionStream('gzip'));
+        const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        return COMPRESSED_SAVE_PREFIX + btoa(binary);
+    } catch (e) {
+        return json;
+    }
+}
+
+async function decodeSaveText(text) {
+    const trimmed = typeof text === 'string' ? text.trim() : text;
+    if (typeof trimmed !== 'string' || !trimmed.startsWith(COMPRESSED_SAVE_PREFIX)) {
+        return text;
+    }
+    if (typeof DecompressionStream === 'undefined') {
+        throw new Error('This browser cannot read compressed Shapes saves — try a newer browser.');
+    }
+    try {
+        const binary = atob(trimmed.slice(COMPRESSED_SAVE_PREFIX.length).replace(/\s+/g, ''));
+        const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+        const stream = new Blob([bytes]).stream()
+            .pipeThrough(new DecompressionStream('gzip'));
+        return await new Response(stream).text();
+    } catch (e) {
+        throw new Error('That compressed save is damaged — check the whole text was copied.');
+    }
+}
+
 function parseImportedState(text) {
     if (typeof text !== 'string' || !text.trim()) {
         throw new Error('Nothing to import — paste a Shapes save first.');
@@ -1239,13 +1281,14 @@ class Game {
         return d < 80; // Touching if distance < diameter (or width)
     }
 
-    exportSaveText() {
-        return JSON.stringify(this.state.toJSON());
+    async exportSaveText() {
+        return encodeSaveText(JSON.stringify(this.state.toJSON()));
     }
 
-    // Parse/validate only; the caller confirms before applyImportedState.
-    prepareImport(text) {
-        return parseImportedState(text);
+    // Decode/parse/validate only; the caller confirms before
+    // applyImportedState.
+    async prepareImport(text) {
+        return parseImportedState(await decodeSaveText(text));
     }
 
     applyImportedState(imported) {
@@ -1302,17 +1345,21 @@ const game = new Game();
 
 // UI Logic
 const menuBtn = document.getElementById('menu-btn');
-const menuDropdown = document.getElementById('menu-dropdown');
+const menuIcons = document.getElementById('menu-icons');
 const resetBtn = document.getElementById('reset-btn');
 
 menuBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    menuDropdown.classList.toggle('hidden');
+    menuIcons.classList.toggle('hidden');
 });
 
 resetBtn.addEventListener('click', (e) => {
-    game.reset();
-    menuDropdown.classList.add('hidden');
+    e.stopPropagation();
+    menuIcons.classList.add('hidden');
+    const ok = confirm(
+        `Reset the game? This clears your board (${game.state.shapes.length} shapes), ` +
+        'spawner slots, forge, trash and stats.');
+    if (ok) game.reset();
 });
 
 const exportBtn = document.getElementById('export-btn');
@@ -1320,8 +1367,8 @@ const importBtn = document.getElementById('import-btn');
 
 exportBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
-    menuDropdown.classList.add('hidden');
-    const text = game.exportSaveText();
+    menuIcons.classList.add('hidden');
+    const text = await game.exportSaveText();
     try {
         await navigator.clipboard.writeText(text);
         alert('Save copied — paste it somewhere safe to back it up or move it to another device.');
@@ -1332,14 +1379,14 @@ exportBtn.addEventListener('click', async (e) => {
     }
 });
 
-importBtn.addEventListener('click', (e) => {
+importBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
-    menuDropdown.classList.add('hidden');
+    menuIcons.classList.add('hidden');
     const text = prompt('Paste a Shapes save to import it:');
     if (text === null) return;
     let imported;
     try {
-        imported = game.prepareImport(text);
+        imported = await game.prepareImport(text);
     } catch (err) {
         alert(err.message);
         return;
@@ -1351,8 +1398,8 @@ importBtn.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-    if (!menuDropdown.contains(e.target) && e.target !== menuBtn) {
-        menuDropdown.classList.add('hidden');
+    if (!menuIcons.contains(e.target) && e.target !== menuBtn) {
+        menuIcons.classList.add('hidden');
     }
 });
 

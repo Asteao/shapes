@@ -218,46 +218,54 @@ p {
     opacity: 1;
 }
 
-#menu-dropdown {
-    margin-top: 10px;
-    background: rgba(52, 46, 102, 0.92);
-    border: 1px solid var(--glass-border);
-    border-radius: 12px;
-    padding: 8px;
-    min-width: 120px;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+/* The kebab opens a stack of icon buttons below it (export, import,
+   reset) rather than a labelled dropdown. */
+#menu-icons {
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
 
     transform-origin: top right;
     transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
     pointer-events: auto;
 }
 
-#menu-dropdown.hidden {
+#menu-icons.hidden {
     opacity: 0;
     visibility: hidden;
-    transform: scale(0.95);
+    transform: translateY(-6px);
     pointer-events: none;
 }
 
-#menu-dropdown button {
-    display: block;
-    width: 100%;
-    padding: 10px 16px;
+#menu-icons button {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
     background: transparent;
-    border: 1px solid transparent;
+    border: none;
     color: var(--text-color);
-    font-size: 1rem;
-    text-align: left;
     cursor: pointer;
-    border-radius: 8px;
-    transition: background 0.2s;
-    font-family: inherit;
+    opacity: 0.85;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
+    transition: opacity 0.2s, transform 0.1s;
 }
 
-#menu-dropdown button:hover {
-    background: rgba(255, 255, 255, 0.1);
+#menu-icons button:hover {
+    opacity: 1;
+}
+
+#menu-icons button:active {
+    transform: scale(0.92);
+}
+
+#menu-icons svg {
+    width: 26px;
+    height: 26px;
 }
 
 #shape-counter {
