@@ -1367,6 +1367,67 @@ class Game {
         StorageService.save(this.state.toJSON());
     }
 
+    // A refused drop used to teleport the shape back to where the
+    // drag started, which breaks the flow when the forge wheel is
+    // occupied. Instead the shape settles where it was dropped,
+    // pushed just outside the panel/wheel it was dropped on so it
+    // stays visible and grabbable, on the side it was dropped.
+    settleRefusedDrop(e, ui, inset = 0) {
+        const shape = this.draggedShape;
+        const btn = ui.btn || ui.diceBtn;
+        const panelOpen = ui.overlay && !ui.overlay.classList.contains('hidden');
+        const el = panelOpen ? ui.overlay : btn;
+        const rect = el.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        // inset: the forge overlay rect includes its 24px hitbox
+        // spill, so clear the visible rim, not the hitbox.
+        const clear = Math.max(rect.width, rect.height) / 2 + 42 -
+            (panelOpen ? inset : 0);
+
+        // Where the shape's centre is now, and the direction from the
+        // panel centre out to it (falling back to where the drag
+        // started, then up, if it was dropped dead centre).
+        let dx = (shape.x + 40) - cx;
+        let dy = (shape.y + 40) - cy;
+        if (Math.hypot(dx, dy) < 1 && this.dragStart) {
+            dx = (this.dragStart.x + 40) - cx;
+            dy = (this.dragStart.y + 40) - cy;
+        }
+        const baseAngle = Math.hypot(dx, dy) < 1
+            ? -Math.PI / 2 : Math.atan2(dy, dx);
+        const dropDist = Math.hypot((shape.x + 40) - cx, (shape.y + 40) - cy);
+        const dist = Math.max(dropDist, clear);
+
+        // Try the drop direction first, then swing around either way
+        // until the spot is on the board and clear of the panel (the
+        // wheel sits in a corner, so some directions run off-screen).
+        let best = null;
+        for (let i = 0; i <= 24; i++) {
+            const swing = Math.ceil(i / 2) * (Math.PI / 12) * (i % 2 ? 1 : -1);
+            const a = baseAngle + swing;
+            const x = Math.min(Math.max(cx + Math.cos(a) * dist - 40, 0),
+                window.innerWidth - 80);
+            const y = Math.min(Math.max(cy + Math.sin(a) * dist - 40, 0),
+                window.innerHeight - 80);
+            const clearance = Math.hypot((x + 40) - cx, (y + 40) - cy);
+            if (!best || clearance > best.clearance) {
+                best = { x, y, clearance };
+            }
+            if (clearance >= clear - 2) { best = { x, y, clearance }; break; }
+        }
+
+        shape.setPosition(best.x, best.y);
+        const shapeData = this.state.shapes.find(d => d.id === shape.id);
+        if (shapeData) {
+            shapeData.x = best.x;
+            shapeData.y = best.y;
+        }
+        // It landed on the board like any other drop, so it can merge.
+        this.checkMerge(shape);
+        StorageService.save(this.state.toJSON());
+    }
+
     removeShape(shape) {
         shape.destroy();
         this.runtimeShapes.delete(shape.id);
@@ -1524,7 +1585,7 @@ class Game {
         }
         if (dropSlotIndex === -2) {
             // On the panel/button but every slot is full
-            this.returnDraggedShape();
+            this.settleRefusedDrop(e, this.rng);
             finishDrag();
             return;
         }
@@ -1540,7 +1601,7 @@ class Game {
                 this.trashUI.render();
                 this.removeShape(this.draggedShape);
             } else {
-                this.returnDraggedShape();
+                this.settleRefusedDrop(e, this.trashUI);
             }
             finishDrag();
             return;
@@ -1560,8 +1621,9 @@ class Game {
                 this.removeShape(this.draggedShape);
             } else {
                 // Not a hexagon, or the forge is already occupied:
-                // refuse the drop rather than overwriting what's in there.
-                this.returnDraggedShape();
+                // refuse the drop rather than overwriting what's in
+                // there, but leave the shape beside the wheel.
+                this.settleRefusedDrop(e, this.spawnerUI, 24);
             }
             finishDrag();
             return;
