@@ -9,6 +9,21 @@ const FORGE_EDGE_HEX = {
     red: '#FF4757', orange: '#FF8C42', yellow: '#FFD32A',
     green: '#2ED573', blue: '#1E90FF', purple: '#A55EEA'
 };
+// Two mixable circles mix only if their colours are two steps apart
+// on the wheel; the result is the colour between them (red + yellow =
+// orange, orange + green = yellow, ...). Adjacent colours (red +
+// orange) and opposites (red + green) do nothing. With six colours
+// this never produces a tertiary.
+function mixedColor(a, b) {
+    const i = FORGE_EDGE_COLORS.indexOf(a);
+    const j = FORGE_EDGE_COLORS.indexOf(b);
+    if (i < 0 || j < 0) return null;
+    const diff = (j - i + 6) % 6;
+    if (diff === 2) return FORGE_EDGE_COLORS[(i + 1) % 6];
+    if (diff === 4) return FORGE_EDGE_COLORS[(i + 5) % 6];
+    return null;
+}
+
 const urlParams = new URLSearchParams(window.location.search);
 const paramL = parseInt(urlParams.get('l'));
 const MAX_SHAPES = isNaN(paramL) ? 64 : paramL;
@@ -25,7 +40,6 @@ function isPointInElement(el, x, y) {
 
 class GameState {
     constructor() {
-        this.version = 1;
         this.shapes = []; // array of plain objects
         this.stats = {};  // existing stats structure
         this.lastActiveTime = null;
@@ -61,7 +75,6 @@ class GameState {
 
     toJSON() {
         return {
-            version: this.version,
             shapes: this.shapes,
             stats: this.stats,
             lastActiveTime: this.lastActiveTime,
@@ -74,59 +87,24 @@ class GameState {
 
     static fromJSON(data) {
         const state = new GameState();
-        state.version = data.version ?? 1;
         state.shapes = data.shapes ?? [];
         state.stats = data.stats ?? {};
         state.lastActiveTime = data.lastActiveTime ?? null;
         state.rngSlots = data.rngSlots ?? state.getDefaultSlots();
-        if (state.rngSlots.length > 3) {
-            state.rngSlots.slice(3).forEach(slot => {
-                if (slot) {
-                    state.shapes.push({
-                        id: Math.random().toString(36).substr(2, 9),
-                        x: 100 + Math.random() * 200,
-                        y: 100 + Math.random() * 200,
-                        color: slot.color,
-                        sides: slot.sides,
-                        attributes: [...(slot.attributes || [])]
-                    });
-                }
-            });
-            state.rngSlots = state.rngSlots.slice(0, 3);
-        }
-        while (state.rngSlots.length < 3) state.rngSlots.push(null);
         state.hexSlot = data.hexSlot ?? null;
         state.trashSlot = data.trashSlot ?? null;
         state.forgeEdges = Array.isArray(data.forgeEdges)
             ? [...new Set(data.forgeEdges.filter(c => FORGE_EDGE_COLORS.includes(c)))]
             : [];
-
-        // Green was replaced by yellow as a base colour; rename it in
-        // existing saves so boards, slots and stats carry over.
-        const renameGreen = (obj) => {
-            if (obj && obj.color === 'green') obj.color = 'yellow';
-        };
-        state.shapes.forEach(renameGreen);
-        state.rngSlots.forEach(renameGreen);
-        renameGreen(state.hexSlot);
-        renameGreen(state.trashSlot);
-        if (state.stats.green) {
-            state.stats.yellow = state.stats.yellow || {};
-            Object.entries(state.stats.green).forEach(([sides, count]) => {
-                state.stats.yellow[sides] = (state.stats.yellow[sides] || 0) + count;
-            });
-            delete state.stats.green;
-        }
         return state;
     }
 }
 
 // --- Save import validation ---
-// Imported text is untrusted (it may be truncated, from an older version,
-// or not a Shapes save at all), so it is checked and normalised into a
-// fresh state before anything on the board is touched. Older saves go
-// through the same migration as load-time saves via GameState.fromJSON.
-const SAVE_COLORS = [...COLORS, 'green']; // green: pre-yellow saves
+// Imported text is untrusted (it may be truncated or not a Shapes save
+// at all), so it is checked and normalised into a fresh state before
+// anything on the board is touched.
+const SAVE_COLORS = FORGE_EDGE_COLORS;
 
 function validateShapeData(data, requirePosition) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
@@ -148,9 +126,8 @@ function validateShapeData(data, requirePosition) {
 
 // Exported saves are gzip-compressed and base64-encoded behind this
 // prefix, which keeps them much shorter than the raw JSON (the save is
-// mostly repeated keys, so it compresses well). Plain-JSON exports from
-// before compression still import: anything without the prefix is
-// treated as raw JSON.
+// mostly repeated keys, so it compresses well). Anything without the
+// prefix is treated as raw JSON.
 const COMPRESSED_SAVE_PREFIX = 'SHAPES1:';
 
 async function encodeSaveText(json) {
@@ -203,10 +180,6 @@ function parseImportedState(text) {
         !Array.isArray(data.shapes) || data.shapes.length > 500) {
         throw new Error('That does not look like a Shapes save (no shape list found).');
     }
-    if (data.version !== undefined &&
-        (!Number.isInteger(data.version) || data.version < 1 || data.version > 1)) {
-        throw new Error('That save is from a newer version of Shapes than this one.');
-    }
     const shapes = data.shapes.map(d => validateShapeData(d, true));
     if (shapes.some(d => !d)) throw new Error('That save contains a shape this version does not understand.');
     // Duplicate ids would collide in the runtime map; re-key any repeats.
@@ -223,7 +196,7 @@ function parseImportedState(text) {
         throw new Error('That save has damaged stats.');
     }
     const rngSlots = data.rngSlots ?? [];
-    if (!Array.isArray(rngSlots) || rngSlots.length > 10) {
+    if (!Array.isArray(rngSlots) || rngSlots.length > 3) {
         throw new Error('That save has damaged spawner slots.');
     }
     const slots = rngSlots.map(d => d === null ? null : validateShapeData(d, false));
@@ -241,7 +214,6 @@ function parseImportedState(text) {
         throw new Error('That save has damaged forge upgrades.');
     }
     const state = GameState.fromJSON({
-        version: data.version ?? 1,
         shapes,
         stats: JSON.parse(JSON.stringify(stats)),
         // Importing is not time away from the game: no offline spawns
@@ -297,6 +269,9 @@ class Shape {
         this.element.classList.add('shape', this.color, 'spawn-anim');
         if (this.attributes.includes('spawner')) {
             this.element.classList.add('spawner');
+        }
+        if (this.attributes.includes('mixable')) {
+            this.element.classList.add('mixable');
         }
         this.element.style.left = `${this.x}px`;
         this.element.style.top = `${this.y}px`;
@@ -380,7 +355,7 @@ class ShapeCounter {
     renderStats() {
         this.overlay.innerHTML = '';
 
-        COLORS.forEach(color => {
+        FORGE_EDGE_COLORS.forEach(color => {
             const colDiv = document.createElement('div');
             colDiv.classList.add('stat-column');
 
@@ -505,6 +480,9 @@ class RNG {
                 shapeDiv.classList.add('preview-shape', slot.color);
                 if (slot.attributes && slot.attributes.includes('spawner')) {
                     shapeDiv.classList.add('spawner');
+                }
+                if (slot.attributes && slot.attributes.includes('mixable')) {
+                    shapeDiv.classList.add('mixable');
                 }
 
                 shapeDiv.addEventListener('pointerdown', (e) => {
@@ -641,6 +619,9 @@ class SpawnerUI {
 
             if (slotData.attributes && slotData.attributes.includes('spawner')) {
                 shapeDiv.classList.add('spawner');
+            }
+            if (slotData.attributes && slotData.attributes.includes('mixable')) {
+                shapeDiv.classList.add('mixable');
             }
 
             shapeDiv.addEventListener('pointerdown', (e) => {
@@ -797,6 +778,9 @@ class TrashUI {
             if (slotData.attributes && slotData.attributes.includes('spawner')) {
                 shapeDiv.classList.add('spawner');
             }
+            if (slotData.attributes && slotData.attributes.includes('mixable')) {
+                shapeDiv.classList.add('mixable');
+            }
             shapeDiv.addEventListener('pointerdown', (e) => {
                 e.stopPropagation();
                 if (this.onShapeDown) this.onShapeDown(e);
@@ -906,7 +890,8 @@ class Game {
 
             const spawnSlot = this.rng.roll();
             if (spawnSlot) {
-                this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides);
+                this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides,
+                    spawnSlot.attributes.includes('spawner') ? [] : [...spawnSlot.attributes]);
                 // Consume spawn slot if not spawner
                 if (!spawnSlot.attributes.includes('spawner')) {
                     this.rng.clearSlot(spawnSlot.index);
@@ -962,7 +947,8 @@ class Game {
             if (this.state.shapes.length >= MAX_SHAPES) break;
             const spawnSlot = this.rng.roll();
             if (spawnSlot) {
-                this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides);
+                this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides,
+                    spawnSlot.attributes.includes('spawner') ? [] : [...spawnSlot.attributes]);
                 spawned++;
                 // Consume spawn slot if not spawner
                 if (!spawnSlot.attributes.includes('spawner')) {
@@ -1345,13 +1331,48 @@ class Game {
                 if (idx > -1) this.state.shapes.splice(idx, 1);
             });
 
-            // Spawn new shape
-            const newSides = shape.sides + 1;
-            const newShape = this.spawnShape(centerX, centerY, shape.color, newSides, shape.attributes);
+            // Spawn new shape. A merge that would reach 12 sides wraps
+            // around instead: 12 sides already looks close to a circle,
+            // so it becomes a mixable circle of the same colour.
+            let newSides = shape.sides + 1;
+            let newAttributes = [...shape.attributes];
+            if (newSides >= 12) {
+                newSides = 2;
+                if (!newAttributes.includes('mixable')) newAttributes.push('mixable');
+            }
+            const newShape = this.spawnShape(centerX, centerY, shape.color, newSides, newAttributes);
             newShape.element.classList.add('merge-anim');
-
-            // Trigger feedback sound or visual? (Visual is built-in spawn-anim)
+            return;
         }
+
+        // Colour mixing: two mixable circles (exactly that attribute —
+        // a spawner+mixable shape never colour-mixes) whose colours
+        // are two steps apart on the wheel are both consumed and spawn
+        // a plain circle of the colour between them. Same-colour
+        // mixable circles merge up normally, above, so that takes
+        // priority when both are touching.
+        const isMixable = s => s.sides === 2 &&
+            s.attributes.length === 1 && s.attributes[0] === 'mixable';
+        if (!isMixable(shape)) return;
+        const partners = Array.from(this.runtimeShapes.values())
+            .filter(s => s !== shape && isMixable(s) &&
+                mixedColor(shape.color, s.color) && this.isTouching(shape, s))
+            .sort((a, b) =>
+                Math.hypot(a.x - shape.x, a.y - shape.y) -
+                Math.hypot(b.x - shape.x, b.y - shape.y));
+        if (!partners.length) return;
+        const partner = partners[0];
+        const resultColor = mixedColor(shape.color, partner.color);
+        const centerX = (shape.x + partner.x) / 2;
+        const centerY = (shape.y + partner.y) / 2;
+        [shape, partner].forEach(s => {
+            s.destroy();
+            this.runtimeShapes.delete(s.id);
+            const idx = this.state.shapes.findIndex(d => d.id === s.id);
+            if (idx > -1) this.state.shapes.splice(idx, 1);
+        });
+        const newShape = this.spawnShape(centerX, centerY, resultColor, 2, []);
+        newShape.element.classList.add('merge-anim');
     }
 
     isTouching(s1, s2) {
@@ -1384,7 +1405,6 @@ class Game {
         this.pendingExtraction = null;
         // Copy fields in place: the UI components hold a reference to
         // this.state, so replacing the object would leave them stale.
-        this.state.version = imported.version;
         this.state.shapes = imported.shapes;
         this.state.stats = imported.stats;
         this.state.lastActiveTime = imported.lastActiveTime;

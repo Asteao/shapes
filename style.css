@@ -2,8 +2,11 @@
     --bg-color: #0f0c29;
     --text-color: #ffffff;
     --red: #FF4757;
-    --blue: #1E90FF;
+    --orange: #FF8C42;
     --yellow: #FFD32A;
+    --green: #2ED573;
+    --blue: #1E90FF;
+    --purple: #A55EEA;
     --glass-bg: rgba(255, 255, 255, 0.1);
     --glass-border: rgba(255, 255, 255, 0.2);
     --shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
@@ -135,6 +138,38 @@ p {
     background: rgba(255, 211, 42, 0.6);
     box-shadow: inset 0 0 20px rgba(255, 211, 42, 0.4);
     border-color: rgba(255, 211, 42, 0.5);
+}
+
+.shape.orange .shape-inner,
+.mini-shape.orange .shape-inner,
+.preview-shape.orange .shape-inner {
+    background: rgba(255, 140, 66, 0.6);
+    box-shadow: inset 0 0 20px rgba(255, 140, 66, 0.4);
+    border-color: rgba(255, 140, 66, 0.5);
+}
+
+.shape.green .shape-inner,
+.mini-shape.green .shape-inner,
+.preview-shape.green .shape-inner {
+    background: rgba(46, 213, 115, 0.6);
+    box-shadow: inset 0 0 20px rgba(46, 213, 115, 0.4);
+    border-color: rgba(46, 213, 115, 0.5);
+}
+
+.shape.purple .shape-inner,
+.mini-shape.purple .shape-inner,
+.preview-shape.purple .shape-inner {
+    background: rgba(165, 94, 234, 0.6);
+    box-shadow: inset 0 0 20px rgba(165, 94, 234, 0.4);
+    border-color: rgba(165, 94, 234, 0.5);
+}
+
+/* Mixable shapes carry a spiral over their colour */
+.shape.mixable .shape-inner::after,
+.preview-shape.mixable .shape-inner::after {
+    background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path d='M50.0 48.0L50.3 47.7L50.6 47.5L51.0 47.3L51.5 47.2L52.0 47.1L52.6 47.2L53.1 47.3L53.7 47.6L54.2 47.9L54.7 48.3L55.2 48.9L55.6 49.5L55.9 50.2L56.1 51.0L56.2 51.8L56.3 52.7L56.1 53.6L55.9 54.5L55.5 55.4L55.0 56.3L54.3 57.1L53.6 57.8L52.7 58.5L51.6 59.1L50.5 59.5L49.3 59.8L48.1 59.9L46.8 59.9L45.5 59.7L44.1 59.3L42.9 58.8L41.6 58.0L40.5 57.1L39.4 56.0L38.5 54.8L37.7 53.4L37.0 51.9L36.6 50.3L36.4 48.6L36.4 46.9L36.6 45.1L37.0 43.4L37.7 41.7L38.6 40.0L39.7 38.4L41.0 37.0L42.5 35.7L44.2 34.6L46.1 33.8L48.1 33.1L50.2 32.7L52.4 32.6L54.6 32.7L56.8 33.1L58.9 33.8L61.1 34.8L63.0 36.0L64.9 37.6L66.6 39.3L68.0 41.3L69.2 43.5L70.2 45.9L70.8 48.4L71.2 51.0L71.2 53.6L70.9 56.3L70.2 58.9L69.2 61.5L67.9 64.0L66.3 66.3L64.3 68.4L62.1 70.3L59.6 71.9L57.0 73.2L54.1 74.2L51.1 74.8L48.0 75.0L44.9 74.9L41.8 74.4L38.7 73.4L35.8 72.1L33.0 70.4L30.3 68.4L28.0 66.0L25.9 63.3L24.2 60.3L22.8 57.2L21.9 53.8L21.3 50.3L21.2 46.8L21.5 43.2L22.3 39.6L23.5 36.1L25.2 32.8L27.3 29.7L29.7 26.8L32.6 24.2L35.7 22.0L39.2 20.2L42.9 18.8L46.7 17.9L50.7 17.4L54.8 17.4L58.8 18.0L62.8 19.1L66.7 20.6L70.4 22.6L73.8 25.1L76.9 28.1L79.6 31.4L82.0 35.0L83.9 39.0L85.2 43.2L86.1 47.6L86.4 52.0L86.2 56.6L85.4 61.1L84.1 65.5L82.1 69.7L79.7 73.7L76.8 77.4L73.4 80.7L69.6 83.6L65.4 86.0L60.9 88.0L56.2 89.3L51.3 90.1L46.4 90.2L41.4 89.8L36.5 88.7L31.7 87.0L27.1 84.7L22.8 81.9L18.9 78.5L15.3 74.6L12.3 70.3L9.8 65.6L7.9 60.6L6.6 55.4L6.0 50.0' fill='none' stroke='rgba(255,255,255,0.35)' stroke-width='4.5' stroke-linecap='round'/></svg>");
+    background-size: 100% 100%;
+    background-repeat: no-repeat;
 }
 
 .shape.spawner,
@@ -308,7 +343,9 @@ p {
     flex-direction: row;
     gap: 16px;
     max-height: 80vh;
+    max-width: 92vw;
     overflow-y: auto;
+    overflow-x: auto;
 }
 
 #stats-overlay.hidden {
@@ -323,7 +360,7 @@ p {
     flex-direction: column-reverse;
     /* Bottom: Lowest Sides, Top: Highest Sides */
     gap: 8px;
-    min-width: 60px;
+    min-width: 48px;
 }
 
 .stat-item {
