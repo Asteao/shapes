@@ -1,4 +1,14 @@
 const COLORS = ['red', 'blue', 'yellow'];
+
+// The hex forge has one edge per colour, in colour-wheel order
+// clockwise from the top-right edge: the three primaries, with each
+// secondary sitting between the two primaries that mix to make it.
+// Forging a spawner hexagon fills in its colour's edge.
+const FORGE_EDGE_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
+const FORGE_EDGE_HEX = {
+    red: '#FF4757', orange: '#FF8C42', yellow: '#FFD32A',
+    green: '#2ED573', blue: '#1E90FF', purple: '#A55EEA'
+};
 const urlParams = new URLSearchParams(window.location.search);
 const paramL = parseInt(urlParams.get('l'));
 const MAX_SHAPES = isNaN(paramL) ? 64 : paramL;
@@ -22,6 +32,7 @@ class GameState {
         this.rngSlots = this.getDefaultSlots();
         this.hexSlot = null;
         this.trashSlot = null;
+        this.forgeEdges = []; // colours whose forge edge is filled in
     }
 
     getDefaultSlots() {
@@ -45,6 +56,7 @@ class GameState {
         this.rngSlots = this.getDefaultSlots();
         this.hexSlot = null;
         this.trashSlot = null;
+        this.forgeEdges = [];
     }
 
     toJSON() {
@@ -55,7 +67,8 @@ class GameState {
             lastActiveTime: this.lastActiveTime,
             rngSlots: this.rngSlots,
             hexSlot: this.hexSlot,
-            trashSlot: this.trashSlot
+            trashSlot: this.trashSlot,
+            forgeEdges: this.forgeEdges
         };
     }
 
@@ -84,6 +97,9 @@ class GameState {
         while (state.rngSlots.length < 3) state.rngSlots.push(null);
         state.hexSlot = data.hexSlot ?? null;
         state.trashSlot = data.trashSlot ?? null;
+        state.forgeEdges = Array.isArray(data.forgeEdges)
+            ? [...new Set(data.forgeEdges.filter(c => FORGE_EDGE_COLORS.includes(c)))]
+            : [];
 
         // Green was replaced by yellow as a base colour; rename it in
         // existing saves so boards, slots and stats carry over.
@@ -219,6 +235,11 @@ function parseImportedState(text) {
     if ((data.hexSlot != null && !hexSlot) || (data.trashSlot != null && !trashSlot)) {
         throw new Error('That save has a forge/trash shape this version does not understand.');
     }
+    const forgeEdges = data.forgeEdges ?? [];
+    if (!Array.isArray(forgeEdges) ||
+        !forgeEdges.every(c => FORGE_EDGE_COLORS.includes(c))) {
+        throw new Error('That save has damaged forge upgrades.');
+    }
     const state = GameState.fromJSON({
         version: data.version ?? 1,
         shapes,
@@ -228,7 +249,8 @@ function parseImportedState(text) {
         lastActiveTime: Date.now(),
         rngSlots: slots,
         hexSlot,
-        trashSlot
+        trashSlot,
+        forgeEdges
     });
     return state;
 }
@@ -510,6 +532,27 @@ class RNG {
 }
 
 
+
+// Hexagon vertices (pointy top), inset so edge strokes stay inside.
+const FORGE_HEX_POINTS = [[50, 4], [89.8, 27], [89.8, 73], [50, 96], [10.2, 73], [10.2, 27]];
+
+function forgeEdgesSVG(filledColors, pendingColor, opts) {
+    const lines = FORGE_EDGE_COLORS.map((color, i) => {
+        const [x1, y1] = FORGE_HEX_POINTS[i];
+        const [x2, y2] = FORGE_HEX_POINTS[(i + 1) % 6];
+        const filled = filledColors.includes(color);
+        const pending = color === pendingColor;
+        const stroke = (filled || pending) ? FORGE_EDGE_HEX[color] : opts.emptyStroke;
+        const width = filled ? opts.filledWidth : (pending ? opts.filledWidth : opts.emptyWidth);
+        const opacity = pending && !filled ? ' opacity="0.55"' : '';
+        const glow = filled ? ` style="filter: drop-shadow(0 0 4px ${FORGE_EDGE_HEX[color]})"` : '';
+        return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${width}" stroke-linecap="round"${opacity}${glow}/>`;
+    }).join('');
+    const points = FORGE_HEX_POINTS.map(pt => pt.join(',')).join(' ');
+    return `<svg viewBox="0 0 100 100" aria-hidden="true">` +
+        `<polygon points="${points}" fill="${opts.fill}" stroke="none"/>${lines}</svg>`;
+}
+
 class SpawnerUI {
     constructor(state, onShapeDown) {
         this.state = state;
@@ -567,16 +610,31 @@ class SpawnerUI {
 
     render() {
         this.updatePulse();
+        // The corner button carries the same filled edges, so the
+        // upgrade stays visible with the panel closed.
+        if (this.btn) {
+            this.btn.innerHTML = forgeEdgesSVG(this.state.forgeEdges, this.pendingEdge, {
+                fill: 'rgba(255, 255, 255, 0.1)',
+                emptyStroke: 'rgba(255, 255, 255, 0.25)',
+                emptyWidth: 4, filledWidth: 6
+            });
+        }
         if (!this.overlay) return;
         this.overlay.innerHTML = '';
 
-        if (!this.state.hexSlot) {
-            // Empty
-            const slot = document.createElement('div');
-            slot.classList.add('shadow-slot');
-            this.overlay.appendChild(slot);
-        } else {
-            // Filled
+        // The slot is just the hexagon's outline: grey edges, filled
+        // in with colour as spawner hexagons are forged into it. The
+        // shape sitting in the forge renders on top of the outline.
+        const wrap = document.createElement('div');
+        wrap.classList.add('forge-slot-wrap');
+        wrap.innerHTML = forgeEdgesSVG(this.state.forgeEdges, this.pendingEdge, {
+            fill: 'rgba(255, 255, 255, 0.03)',
+            emptyStroke: 'rgba(255, 255, 255, 0.16)',
+            emptyWidth: 3.5, filledWidth: 5
+        });
+        this.overlay.appendChild(wrap);
+
+        if (this.state.hexSlot) {
             const slotData = this.state.hexSlot;
             const shapeDiv = document.createElement('div');
             shapeDiv.classList.add('preview-shape', slotData.color);
@@ -599,16 +657,43 @@ class SpawnerUI {
             }
 
             shapeDiv.appendChild(inner);
-            this.overlay.appendChild(shapeDiv);
+            wrap.appendChild(shapeDiv);
         }
     }
 
     animateConversion() {
-        const shapeDiv = this.overlay.querySelector('.preview-shape');
         const slot = this.state.hexSlot;
-        if (!shapeDiv || !slot || this.converting) return;
+        if (!slot || this.converting) return;
+        // A spawner hexagon whose colour's edge is still empty upgrades
+        // the forge instead of converting: the hexagon is absorbed and
+        // its edge fills in. (If that edge is already filled, it
+        // converts to a spawner circle like a regular hexagon.)
+        const isUpgrade = slot.attributes && slot.attributes.includes('spawner') &&
+            FORGE_EDGE_COLORS.includes(slot.color) &&
+            !this.state.forgeEdges.includes(slot.color);
         this.converting = true;
         this.updatePulse();
+        if (isUpgrade) {
+            this.pendingEdge = slot.color;
+            this.render();
+            const shapeDiv = this.overlay.querySelector('.preview-shape');
+            setTimeout(() => {
+                if (shapeDiv) shapeDiv.classList.add('forge-absorb');
+            }, 20);
+            setTimeout(() => {
+                this.converting = false;
+                this.pendingEdge = null;
+                if (this.state.hexSlot === slot) {
+                    this.state.forgeEdges.push(slot.color);
+                    this.state.hexSlot = null;
+                    StorageService.save(this.state.toJSON());
+                }
+                this.render();
+            }, 650);
+            return;
+        }
+        const shapeDiv = this.overlay.querySelector('.preview-shape');
+        if (!shapeDiv) { this.converting = false; return; }
 
         // Step 1: Morph to Circle
         // We force a reflow if needed, but usually just adding class works.
@@ -1306,6 +1391,7 @@ class Game {
         this.state.rngSlots = imported.rngSlots;
         this.state.hexSlot = imported.hexSlot;
         this.state.trashSlot = imported.trashSlot;
+        this.state.forgeEdges = imported.forgeEdges;
         StorageService.save(this.state.toJSON());
         this.rehydrateShapes();
         this.rng.render();

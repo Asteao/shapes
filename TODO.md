@@ -6,17 +6,15 @@ the idea and the thinking around it before it evaporates.
 
 ## Open design questions
 
-- [ ] **What should happen when a spawner hexagon goes into the hex
-  forge?** (2026-12-23)
-  - Right now it converts into a spawner circle, exactly like a regular
-    hexagon — the fact that it was already a spawner counts for nothing,
-    which feels wrong for something that expensive to make.
-  - One idea: a higher tier of circle, e.g. a "spawner+" that spawns
-    spawner shapes. Rejected: it just makes a boring, self-repeating
-    game loop, and that's not a direction worth pursuing.
-  - Whatever it does should feel *significant* — a moment, not a
-    slightly better version of the same thing. Implementation unknown;
-    needs a design idea first.
+- [ ] **What happens when all six forge edges are filled in?**
+  (2026-12-23)
+  - Forging a spawner hexagon now fills in its colour's edge of the
+    forge outline (primaries, plus orange/green/purple between them).
+    That settled the old "spawner hexagon in the forge" question, but
+    moved it: completing the full hexagon should presumably be a
+    moment of its own.
+  - Needs a design idea first. Whatever it is, it sits on top of the
+    edges being purely visual (see "Decided" below).
 
 - [ ] **A downgrade mechanic.** (2026-12-23)
   - Some way to turn a shape back into a lower-sided shape.
@@ -66,3 +64,7 @@ keep getting re-raised.
 - **No way to close/retrieve from the forge with a hexagon in it is
   fine.** Pressing the pulsing button converting it is acceptable; not
   something to solve.
+- **Forge edges are purely visual.** Filling in an edge by forging a
+  spawner hexagon is a visual upgrade and a hint that colours can
+  mix — no mechanical function hangs off individual edges. (What
+  completing all six does is the open question above.)
