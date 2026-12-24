@@ -511,8 +511,9 @@ class RNG {
 
 
 
-// Hexagon vertices (pointy top), inset so edge strokes stay inside.
-const FORGE_HEX_POINTS = [[50, 4], [89.8, 27], [89.8, 73], [50, 96], [10.2, 73], [10.2, 27]];
+// Hexagon vertices (pointy top) at the same radius as a shape's
+// clip-path, so a seated hexagon's edges coincide with the outline.
+const FORGE_HEX_POINTS = [[50, 0], [93.3, 25], [93.3, 75], [50, 100], [6.7, 75], [6.7, 25]];
 
 function forgeEdgesSVG(filledColors, pendingColor, opts) {
     const lines = FORGE_EDGE_COLORS.map((color, i) => {
@@ -531,13 +532,52 @@ function forgeEdgesSVG(filledColors, pendingColor, opts) {
         `<polygon points="${points}" fill="${opts.fill}" stroke="none"/>${lines}</svg>`;
 }
 
+// A ring of diagonal grip marks around the wheel's rim — the drag
+// handle convention, bent around a circle. Each mark leans like a
+// slash, so the ring reads as something that turns.
+function forgeWheelGripSVG() {
+    const marks = [];
+    const count = 36;
+    for (let i = 0; i < count; i++) {
+        const a = (i / count) * 2 * Math.PI;
+        const ux = Math.cos(a), uy = Math.sin(a);   // radial
+        const vx = -Math.sin(a), vy = Math.cos(a);  // tangential
+        const x1 = 84 + ux * 68 - vx * 4.5;
+        const y1 = 84 + uy * 68 - vy * 4.5;
+        const x2 = 84 + ux * 78 + vx * 4.5;
+        const y2 = 84 + uy * 78 + vy * 4.5;
+        marks.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" ` +
+            `x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`);
+    }
+    return `<svg viewBox="0 0 168 168" aria-hidden="true">` +
+        `<g stroke="rgba(255, 255, 255, 0.38)" stroke-width="3.5" ` +
+        `stroke-linecap="round">${marks.join('')}</g></svg>`;
+}
+
 class SpawnerUI {
-    constructor(state, onShapeDown) {
+    constructor(state, onShapeDown, onEject) {
         this.state = state;
         this.onShapeDown = onShapeDown;
+        this.onEject = onEject;
         this.btn = document.getElementById('hexagon-btn');
         this.overlay = document.getElementById('spawner-overlay');
         this.converting = false;
+        // The forge overlay is a wheel: dragging its rim spins it, and
+        // a full 360-degree turn converts the shape inside. Flinging
+        // the wheel ejects the converted shape onto the board.
+        this.wheelAngle = 0;   // visual rotation, degrees
+        this.spinAccum = 0;    // signed degrees turned toward conversion
+        this.spinSlot = null;  // shape the accumulated spin belongs to
+        this.omega = 0;        // angular velocity, rad/s
+        this.contactAngle = 0; // where the player's hand is on the rim
+        this.wheelDrag = null;
+        this.freeSpinning = false;
+        if (this.overlay) {
+            this.overlay.addEventListener('pointerdown', (e) => this.onWheelDown(e));
+            this.overlay.addEventListener('pointermove', (e) => this.onWheelMove(e));
+            this.overlay.addEventListener('pointerup', (e) => this.onWheelUp(e));
+            this.overlay.addEventListener('pointercancel', (e) => this.onWheelUp(e));
+        }
 
         if (this.btn && this.overlay) {
             this.btn.addEventListener('click', (e) => {
@@ -599,17 +639,38 @@ class SpawnerUI {
         }
         if (!this.overlay) return;
         this.overlay.innerHTML = '';
+        this.overlay.classList.toggle('wheel-armed', !!this.state.hexSlot);
+        if (this.spinSlot !== this.state.hexSlot) {
+            this.spinSlot = this.state.hexSlot;
+            this.spinAccum = 0;
+            this.omega = 0;
+            if (this.state.hexSlot) {
+                // Seat each new hexagon aligned with the slot outline,
+                // whatever angle the wheel was left at.
+                this.wheelAngle = Math.round(this.wheelAngle / 60) * 60;
+            }
+        }
+        const wheel = document.createElement('div');
+        wheel.classList.add('forge-wheel');
+        wheel.innerHTML = forgeWheelGripSVG();
+        this.overlay.appendChild(wheel);
+        this.wheelEl = wheel;
 
         // The slot is just the hexagon's outline: grey edges, filled
         // in with colour as spawner hexagons are forged into it. The
         // shape sitting in the forge renders on top of the outline.
         const wrap = document.createElement('div');
         wrap.classList.add('forge-slot-wrap');
-        wrap.innerHTML = forgeEdgesSVG(this.state.forgeEdges, this.pendingEdge, {
+        const outline = document.createElement('div');
+        outline.classList.add('forge-outline');
+        outline.innerHTML = forgeEdgesSVG(this.state.forgeEdges, this.pendingEdge, {
             fill: 'rgba(255, 255, 255, 0.03)',
             emptyStroke: 'rgba(255, 255, 255, 0.16)',
             emptyWidth: 3.5, filledWidth: 5
         });
+        wrap.appendChild(outline);
+        this.outlineEl = outline;
+        this.wrapEl = wrap;
         this.overlay.appendChild(wrap);
 
         if (this.state.hexSlot) {
@@ -639,71 +700,242 @@ class SpawnerUI {
 
             shapeDiv.appendChild(inner);
             wrap.appendChild(shapeDiv);
+            this.shapeDiv = shapeDiv;
+            this.shapeInner = inner;
+        } else {
+            this.shapeDiv = null;
+            this.shapeInner = null;
+        }
+        this.applyWheel();
+    }
+
+    wheelCentre() {
+        const rect = this.overlay.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, rect };
+    }
+
+    angleAt(e) {
+        const c = this.wheelCentre();
+        return Math.atan2(e.clientY - c.y, e.clientX - c.x);
+    }
+
+    // The shape morphs in step with the spin: hexagon outline easing
+    // into a circle as the accumulated turn approaches 360 degrees.
+    morphClip(progress) {
+        const pts = [];
+        for (let i = 0; i < 24; i++) {
+            const a = (i * 15 - 90) * Math.PI / 180;
+            const rel = ((i * 15) % 60) - 30;
+            const rHex = 43.3 / Math.cos(rel * Math.PI / 180);
+            const r = rHex + (50 - rHex) * progress;
+            pts.push(`${(50 + r * Math.cos(a)).toFixed(1)}% ${(50 + r * Math.sin(a)).toFixed(1)}%`);
+        }
+        return `polygon(${pts.join(', ')})`;
+    }
+
+    applyWheel() {
+        if (this.wheelEl) {
+            this.wheelEl.style.transform = `rotate(${this.wheelAngle}deg)`;
+        }
+        if (this.wrapEl) {
+            // Outline and shape live in one rotating container, so
+            // they can never drift out of alignment with each other.
+            this.wrapEl.style.transform =
+                `translate(-50%, -50%) rotate(${this.wheelAngle}deg)`;
+        }
+        if (this.shapeDiv && this.state.hexSlot) {
+            if (this.awaitingConversion && this.shapeInner) {
+                const progress = Math.min(1, Math.abs(this.spinAccum) / 360);
+                this.shapeInner.style.clipPath = this.morphClip(progress);
+                this.shapeInner.style.borderRadius = `${progress * 50}%`;
+                const slot = this.state.hexSlot;
+                const alreadySpawner = slot.attributes &&
+                    slot.attributes.includes('spawner');
+                if (!alreadySpawner) {
+                    // Colour deepens and the spawner black border grows
+                    // in step with the turn, instead of snapping on at
+                    // conversion.
+                    const hex = FORGE_EDGE_HEX[slot.color] || '#ffffff';
+                    const r = parseInt(hex.slice(1, 3), 16);
+                    const g = parseInt(hex.slice(3, 5), 16);
+                    const b = parseInt(hex.slice(5, 7), 16);
+                    // Start exactly at the plain shape's colour and deepen
+                    // to the spawner colour (see .spawner rules in style.css).
+                    const alpha = 0.6 + 0.25 * progress;
+                    this.shapeInner.style.background =
+                        `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+                    this.shapeInner.style.borderColor =
+                        `rgba(${r}, ${g}, ${b}, ${(0.5 + 0.3 * progress).toFixed(3)})`;
+                    this.shapeInner.style.boxShadow =
+                        `inset 0 0 20px rgba(${r}, ${g}, ${b}, ${(0.4 + 0.15 * progress).toFixed(3)})`;
+                    const w = (2 * progress).toFixed(2);
+                    this.shapeDiv.style.filter =
+                        `drop-shadow(${w}px 0 0 black) drop-shadow(-${w}px 0 0 black) ` +
+                        `drop-shadow(0 ${w}px 0 black) drop-shadow(0 -${w}px 0 black) ` +
+                        `drop-shadow(0 0 ${(2 * progress).toFixed(2)}px rgba(0, 0, 0, ${0.5 * progress}))`;
+                }
+            }
+        }
+    }
+
+    onWheelDown(e) {
+        if (!this.state.hexSlot || this.converting || this.wheelDrag) return;
+        e.stopPropagation();
+        if (this.overlay.setPointerCapture) {
+            try { this.overlay.setPointerCapture(e.pointerId); } catch (err) { /* not critical */ }
+        }
+        this.freeSpinning = false;
+        this.omega = 0;
+        this.contactAngle = this.angleAt(e);
+        this.wheelDrag = {
+            pointerId: e.pointerId,
+            lastAngle: this.contactAngle,
+            lastTime: e.timeStamp ?? Date.now()
+        };
+    }
+
+    onWheelMove(e) {
+        const drag = this.wheelDrag;
+        if (!drag || e.pointerId !== drag.pointerId) return;
+        const now = e.timeStamp ?? Date.now();
+        const angle = this.angleAt(e);
+        let delta = angle - drag.lastAngle;
+        while (delta > Math.PI) delta -= 2 * Math.PI;
+        while (delta < -Math.PI) delta += 2 * Math.PI;
+        const dt = Math.max(1, now - drag.lastTime) / 1000;
+        const instantOmega = delta / dt;
+        this.omega = this.omega * 0.35 + instantOmega * 0.65;
+        drag.lastAngle = angle;
+        drag.lastTime = now;
+        this.contactAngle = angle;
+        this.wheelAngle += delta * 180 / Math.PI;
+        this.spinAccum += delta * 180 / Math.PI;
+        this.applyWheel();
+        this.checkSpin();
+    }
+
+    onWheelUp(e) {
+        if (!this.wheelDrag || e.pointerId !== this.wheelDrag.pointerId) return;
+        this.wheelDrag = null;
+        // A fling keeps the wheel spinning under its own momentum;
+        // a gentle release just leaves the partial turn where it is.
+        if (Math.abs(this.omega) > 2) this.freeSpin();
+    }
+
+    freeSpin() {
+        if (this.freeSpinning) return;
+        this.freeSpinning = true;
+        let last = Date.now();
+        const step = () => {
+            if (!this.freeSpinning) return;
+            const now = Date.now();
+            const dt = Math.min(0.05, (now - last) / 1000);
+            last = now;
+            const deltaDeg = this.omega * dt * 180 / Math.PI;
+            this.wheelAngle += deltaDeg;
+            this.spinAccum += deltaDeg;
+            this.contactAngle += this.omega * dt;
+            this.omega *= Math.exp(-0.55 * dt);
+            this.applyWheel();
+            if (this.checkSpin()) { this.freeSpinning = false; return; }
+            if (Math.abs(this.omega) < 0.3 || !this.state.hexSlot) {
+                this.freeSpinning = false;
+                return;
+            }
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+            else this.freeSpinning = false;
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+        else this.freeSpinning = false;
+    }
+
+    // Returns true when the spin resolved (converted and/or ejected).
+    checkSpin() {
+        if (!this.state.hexSlot || Math.abs(this.spinAccum) < 360) return false;
+        const flung = Math.abs(this.omega) > 3.5;
+        this.spinAccum = 0;
+        if (this.awaitingConversion) {
+            this.convertNow(flung);
+        } else if (flung) {
+            // Already a spawner circle: a flung full turn just launches it.
+            this.eject();
+        }
+        return true;
+    }
+
+    eject() {
+        const slot = this.state.hexSlot;
+        if (!slot || !this.onEject) return;
+        const centre = this.wheelCentre();
+        // Tangential launch: direction from the contact point and spin
+        // direction, speed from the wheel's momentum.
+        const speed = Math.min(1500, Math.abs(this.omega) * 125);
+        const sign = Math.sign(this.omega) || 1;
+        const vx = -Math.sin(this.contactAngle) * speed * sign;
+        const vy = Math.cos(this.contactAngle) * speed * sign;
+        this.state.hexSlot = null;
+        this.spinSlot = null;
+        this.onEject(slot, vx, vy, centre.x, centre.y);
+        this.render();
+    }
+
+    convertNow(flung) {
+        const slot = this.state.hexSlot;
+        if (!slot) return;
+        const isUpgrade = slot.attributes && slot.attributes.includes('spawner') &&
+            FORGE_EDGE_COLORS.includes(slot.color) &&
+            !this.state.forgeEdges.includes(slot.color);
+        if (isUpgrade) {
+            // Absorbed into the forge edge; nothing to eject.
+            this.state.forgeEdges.push(slot.color);
+            this.state.hexSlot = null;
+            this.spinSlot = null;
+            StorageService.save(this.state.toJSON());
+            this.render();
+            return;
+        }
+        slot.sides = 2;
+        if (!slot.attributes) slot.attributes = [];
+        if (!slot.attributes.includes('spawner')) slot.attributes.push('spawner');
+        StorageService.save(this.state.toJSON());
+        if (flung) {
+            this.eject();
+        } else {
+            this.spinSlot = slot;
+            this.render();
         }
     }
 
     animateConversion() {
         const slot = this.state.hexSlot;
         if (!slot || this.converting) return;
-        // A spawner hexagon whose colour's edge is still empty upgrades
-        // the forge instead of converting: the hexagon is absorbed and
-        // its edge fills in. (If that edge is already filled, it
-        // converts to a spawner circle like a regular hexagon.)
-        const isUpgrade = slot.attributes && slot.attributes.includes('spawner') &&
-            FORGE_EDGE_COLORS.includes(slot.color) &&
-            !this.state.forgeEdges.includes(slot.color);
+        // The corner button is the desktop-friendly path: it spins the
+        // wheel one quick turn and converts, leaving the shape seated.
         this.converting = true;
         this.updatePulse();
-        if (isUpgrade) {
-            this.pendingEdge = slot.color;
-            this.render();
-            const shapeDiv = this.overlay.querySelector('.preview-shape');
-            setTimeout(() => {
-                if (shapeDiv) shapeDiv.classList.add('forge-absorb');
-            }, 20);
-            setTimeout(() => {
-                this.converting = false;
-                this.pendingEdge = null;
-                if (this.state.hexSlot === slot) {
-                    this.state.forgeEdges.push(slot.color);
-                    this.state.hexSlot = null;
-                    StorageService.save(this.state.toJSON());
-                }
-                this.render();
-            }, 650);
-            return;
-        }
-        const shapeDiv = this.overlay.querySelector('.preview-shape');
-        if (!shapeDiv) { this.converting = false; return; }
-
-        // Step 1: Morph to Circle
-        // We force a reflow if needed, but usually just adding class works.
-        // We act on the container to cascade to inner, or define css on container class
-        // style.css -> .morph-to-circle .shape-inner { ... }
-        setTimeout(() => {
-            shapeDiv.classList.add('morph-to-circle');
-        }, 20); // Small delay to ensure render painted
-
-        // Step 2: Grow Border (after morph, morph takes ~200ms)
-        setTimeout(() => {
-            shapeDiv.classList.add('spawner');
-        }, 220);
-
-        // Step 3: Finalize State (after border growth)
-        setTimeout(() => {
-            this.converting = false;
-            // Only convert if the same hexagon is still in the forge;
-            // it may have been dragged back out mid-animation.
-            if (this.state.hexSlot === slot) {
-                slot.sides = 2; // Becomes Circle
-                if (!slot.attributes) slot.attributes = [];
-                if (!slot.attributes.includes('spawner')) {
-                    slot.attributes.push('spawner');
-                }
-                StorageService.save(this.state.toJSON());
+        const startAngle = this.wheelAngle;
+        const startAccum = this.spinAccum;
+        const duration = 450;
+        const start = Date.now();
+        const step = () => {
+            const p = Math.min(1, (Date.now() - start) / duration);
+            const eased = 1 - Math.pow(1 - p, 3);
+            this.wheelAngle = startAngle + 360 * eased;
+            this.spinAccum = startAccum + (360 - Math.abs(startAccum)) * eased *
+                (startAccum < 0 ? -1 : 1);
+            this.applyWheel();
+            if (p < 1) {
+                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+                else setTimeout(step, 16);
+                return;
             }
-            this.render(); // Re-render to ensure state consistency
-        }, 450);
+            this.converting = false;
+            this.spinAccum = 0;
+            if (this.state.hexSlot === slot) this.convertNow(false);
+            this.render();
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
+        else setTimeout(step, 16);
     }
 }
 
@@ -837,7 +1069,8 @@ class Game {
         this.rng = new RNG(this.state, (idx, e) => this.onRngShapeDown(idx, e));
 
         this.counter = new ShapeCounter(this.state);
-        this.spawnerUI = new SpawnerUI(this.state, (e) => this.onSpawnerShapeDown(e));
+        this.spawnerUI = new SpawnerUI(this.state, (e) => this.onSpawnerShapeDown(e),
+            (slot, vx, vy, cx, cy) => this.ejectFromForge(slot, vx, vy, cx, cy));
         this.trashUI = new TrashUI(this.state, (e) => this.onTrashShapeDown(e));
 
 
@@ -971,6 +1204,58 @@ class Game {
             type: 'rng', index: slotIndex,
             startX: e.clientX, startY: e.clientY, pointerId: e.pointerId
         };
+    }
+
+    // A flung forge wheel launches the converted shape onto the board.
+    ejectFromForge(slot, vx, vy, cx, cy) {
+        const shape = this.spawnShape(cx - 40, cy - 40, slot.color, slot.sides,
+            [...(slot.attributes || [])], false);
+        StorageService.save(this.state.toJSON());
+        this.flyShape(shape, vx, vy);
+    }
+
+    flyShape(shape, vx, vy) {
+        const settle = () => {
+            shape.element.classList.remove('flying');
+            shape.element.style.transform = '';
+            const data = this.state.shapes.find(d => d.id === shape.id);
+            if (data) { data.x = shape.x; data.y = shape.y; }
+            StorageService.save(this.state.toJSON());
+            this.checkMerge(shape);
+        };
+        if (typeof requestAnimationFrame !== 'function') { settle(); return; }
+        shape.element.classList.add('flying');
+        let rotation = 0;
+        let last = Date.now();
+        const start = last;
+        const step = () => {
+            const now = Date.now();
+            const dt = Math.min(0.033, (now - last) / 1000);
+            last = now;
+            // Top-down pool table: no gravity, just cloth friction
+            // strong enough to stop within a wall bounce or two.
+            const friction = Math.exp(-1.5 * dt);
+            vx *= friction;
+            vy *= friction;
+            shape.x += vx * dt;
+            shape.y += vy * dt;
+            const maxX = window.innerWidth - 80;
+            const maxY = window.innerHeight - 80;
+            if (shape.x < 0) { shape.x = 0; vx = -vx * 0.78; }
+            if (shape.x > maxX) { shape.x = maxX; vx = -vx * 0.78; }
+            if (shape.y < 0) { shape.y = 0; vy = -vy * 0.78; }
+            if (shape.y > maxY) { shape.y = maxY; vy = -vy * 0.78; }
+            rotation += vx * dt * 0.25;
+            shape.setPosition(shape.x, shape.y);
+            shape.element.style.transform = `rotate(${rotation}deg)`;
+            const speed = Math.hypot(vx, vy);
+            if (speed < 55 || now - start > 5000) {
+                settle();
+                return;
+            }
+            requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
     }
 
     onSpawnerShapeDown(e) {
