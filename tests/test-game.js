@@ -33,7 +33,7 @@ const ctx={
 };
 ctx.globalThis=ctx;
 vm.createContext(ctx);
-const code=fs.readFileSync(__dirname + '/../script.js','utf8')+';globalThis.__game=game;';
+const code=fs.readFileSync(__dirname + '/../script.js','utf8')+';globalThis.__game=game;globalThis.__polygonClipPath=polygonClipPath;';
 vm.runInContext(code,ctx);
 const game=ctx.__game;
 (async()=>{
@@ -216,5 +216,11 @@ const game=ctx.__game;
  game.clearDropHighlights();
  game.draggedShape=null;
  game.reset();
+ // odd-sided polygons are bounding-box centred, not floating high
+ const tri=ctx.__polygonClipPath(3);
+ assert.ok(tri.includes('50.0% 12.5%'),'triangle apex shifted down: '+tri);
+ assert.ok(tri.includes('87.5%'),'triangle base centred: '+tri);
+ const hex=ctx.__polygonClipPath(6);
+ assert.ok(hex.includes('50.0% 0.0%'),'hexagon unchanged: '+hex);
 console.log('ALL TESTS PASSED');
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -275,15 +275,23 @@ class StorageService {
 
 function polygonClipPath(sides) {
     // Regular polygon vertices, starting from the top; squares are
-    // rotated 45 degrees so their sides are axis-aligned.
+    // rotated 45 degrees so their sides are axis-aligned. Odd-sided
+    // polygons have no bottom vertex, so their bounding box sits
+    // high in the element (a triangle's base is at 75% height);
+    // shift the vertices so the bounding box is centred, or the
+    // shape looks like it floats in its slot.
     const offset = sides === 4 ? Math.PI / 4 : 0;
-    const vertices = [];
+    const points = [];
     for (let i = 0; i < sides; i++) {
         const angle = (i * 2 * Math.PI / sides) - (Math.PI / 2) + offset;
-        const x = 50 + 50 * Math.cos(angle);
-        const y = 50 + 50 * Math.sin(angle);
-        vertices.push(`${x.toFixed(1)}% ${y.toFixed(1)}%`);
+        points.push([50 + 50 * Math.cos(angle), 50 + 50 * Math.sin(angle)]);
     }
+    const xs = points.map(pt => pt[0]);
+    const ys = points.map(pt => pt[1]);
+    const dx = 50 - (Math.min(...xs) + Math.max(...xs)) / 2;
+    const dy = 50 - (Math.min(...ys) + Math.max(...ys)) / 2;
+    const vertices = points.map(([x, y]) =>
+        `${(x + dx).toFixed(1)}% ${(y + dy).toFixed(1)}%`);
     return `polygon(${vertices.join(', ')})`;
 }
 
