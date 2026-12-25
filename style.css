@@ -282,7 +282,7 @@ p {
     background: rgba(52, 46, 102, 0.92);
     border: 1px solid var(--glass-border);
     border-radius: 12px;
-    padding: 16px;
+    padding: 12px;
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
@@ -294,7 +294,7 @@ p {
 
     display: flex;
     flex-direction: row;
-    gap: 16px;
+    gap: 8px;
     max-height: 80vh;
     max-width: 92vw;
     overflow-y: auto;
@@ -312,22 +312,24 @@ p {
     display: flex;
     flex-direction: column-reverse;
     /* Bottom: Lowest Sides, Top: Highest Sides */
-    gap: 8px;
-    min-width: 48px;
+    gap: 6px;
+    /* Six columns have to fit a phone: size to content and never
+       shrink, or the mini shapes squash into ovals. */
+    flex: none;
 }
 
 .stat-item {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 0.9rem;
+    gap: 5px;
+    font-size: 0.85rem;
     font-weight: 700;
 }
 
 .mini-shape {
-    width: 20px;
-    height: 20px;
+    width: 16px;
+    height: 16px;
+    flex: none;
     position: relative;
     /* Styles shared with regular shape */
     display: flex;
