@@ -273,6 +273,42 @@ class StorageService {
     }
 }
 
+function polygonClipPath(sides) {
+    // Regular polygon vertices, starting from the top; squares are
+    // rotated 45 degrees so their sides are axis-aligned.
+    const offset = sides === 4 ? Math.PI / 4 : 0;
+    const vertices = [];
+    for (let i = 0; i < sides; i++) {
+        const angle = (i * 2 * Math.PI / sides) - (Math.PI / 2) + offset;
+        const x = 50 + 50 * Math.cos(angle);
+        const y = 50 + 50 * Math.sin(angle);
+        vertices.push(`${x.toFixed(1)}% ${y.toFixed(1)}%`);
+    }
+    return `polygon(${vertices.join(', ')})`;
+}
+
+// The one way a shape gets drawn: board shapes, panel previews and
+// stats mini-shapes all come from here, so they can't drift apart.
+// Colour rides along as a CSS variable from COLOR_HEX; the
+// stylesheet derives plain/spawner alphas from it.
+function createShapeElement(data, className) {
+    const el = document.createElement('div');
+    el.classList.add(className);
+    if (hasAttr(data, 'spawner')) el.classList.add('spawner');
+    if (hasAttr(data, 'mixable')) el.classList.add('mixable');
+    el.style.setProperty('--shape-color', COLOR_HEX[data.color] || '#ffffff');
+
+    const inner = document.createElement('div');
+    inner.classList.add('shape-inner');
+    if (data.sides === 2) { // Circle
+        inner.style.borderRadius = '50%';
+    } else {
+        inner.style.clipPath = polygonClipPath(data.sides);
+    }
+    el.appendChild(inner);
+    return el;
+}
+
 class Shape {
     constructor(x, y, color, sides, id = null, attributes = []) {
         this.id = id || Math.random().toString(36).substr(2, 9);
@@ -289,47 +325,12 @@ class Shape {
     }
 
     init() {
-        this.element = document.createElement('div');
-        this.element.classList.add('shape', this.color, 'spawn-anim');
-        if (this.attributes.includes('spawner')) {
-            this.element.classList.add('spawner');
-        }
-        if (this.attributes.includes('mixable')) {
-            this.element.classList.add('mixable');
-        }
+        this.element = createShapeElement(this, 'shape');
+        this.element.classList.add('spawn-anim');
         this.element.style.left = `${this.x}px`;
         this.element.style.top = `${this.y}px`;
         this.element.dataset.id = this.id;
-
-        const inner = document.createElement('div');
-        inner.classList.add('shape-inner');
-
-        // Apply Shape Geometry
-        if (this.sides === 2) { // Circle
-            inner.style.borderRadius = '50%';
-        } else {
-            inner.style.clipPath = Shape.getPolygonClipPath(this.sides);
-        }
-
-        this.element.appendChild(inner);
         CONTAINER.appendChild(this.element);
-    }
-
-    static getPolygonClipPath(sides) {
-        // Generate regular polygon vertices
-        let vertices = [];
-        // Rotate squares by 45 degrees to make them axis-aligned (flat sides)
-        const offset = sides === 4 ? Math.PI / 4 : 0;
-
-        for (let i = 0; i < sides; i++) {
-            // Angle starting from -90deg (top)
-            const angle = (i * 2 * Math.PI / sides) - (Math.PI / 2) + offset;
-            // Map -1..1 to 0..100%
-            const x = 50 + 50 * Math.cos(angle);
-            const y = 50 + 50 * Math.sin(angle);
-            vertices.push(`${x.toFixed(1)}% ${y.toFixed(1)}%`);
-        }
-        return `polygon(${vertices.join(', ')})`;
     }
 
     setPosition(x, y) {
@@ -394,18 +395,8 @@ class ShapeCounter {
                 const val = document.createElement('span');
                 val.textContent = count;
 
-                const shapeDiv = document.createElement('div');
-                shapeDiv.classList.add('mini-shape', color);
-                const inner = document.createElement('div');
-                inner.classList.add('shape-inner');
-
-                if (nSides === 2) {
-                    inner.style.borderRadius = '50%';
-                } else {
-                    inner.style.clipPath = Shape.getPolygonClipPath(nSides);
-                }
-
-                shapeDiv.appendChild(inner);
+                const shapeDiv = createShapeElement(
+                    { color, sides: nSides, attributes: [] }, 'mini-shape');
                 item.appendChild(shapeDiv);
                 item.appendChild(val);
 
@@ -500,31 +491,11 @@ class SpawnerSlots {
             if (!slot) {
                 slotEl.classList.add('empty');
             } else {
-                const shapeDiv = document.createElement('div');
-                shapeDiv.classList.add('preview-shape', slot.color);
-                if (slot.attributes && slot.attributes.includes('spawner')) {
-                    shapeDiv.classList.add('spawner');
-                }
-                if (slot.attributes && slot.attributes.includes('mixable')) {
-                    shapeDiv.classList.add('mixable');
-                }
-
+                const shapeDiv = createShapeElement(slot, 'preview-shape');
                 shapeDiv.addEventListener('pointerdown', (e) => {
-                    // Prevent propagation so we don't trigger other things (though overlay covers game)
                     e.stopPropagation();
                     if (this.onShapeDown) this.onShapeDown(index, e);
                 });
-
-                const inner = document.createElement('div');
-                inner.classList.add('shape-inner');
-
-                if (slot.sides === 2) {
-                    inner.style.borderRadius = '50%';
-                } else {
-                    inner.style.clipPath = Shape.getPolygonClipPath(slot.sides);
-                }
-
-                shapeDiv.appendChild(inner);
                 slotEl.appendChild(shapeDiv);
             }
 
@@ -697,34 +668,14 @@ class ForgeUI {
         this.overlay.appendChild(wrap);
 
         if (this.state.hexSlot) {
-            const slotData = this.state.hexSlot;
-            const shapeDiv = document.createElement('div');
-            shapeDiv.classList.add('preview-shape', slotData.color);
-
-            if (slotData.attributes && slotData.attributes.includes('spawner')) {
-                shapeDiv.classList.add('spawner');
-            }
-            if (slotData.attributes && slotData.attributes.includes('mixable')) {
-                shapeDiv.classList.add('mixable');
-            }
-
+            const shapeDiv = createShapeElement(this.state.hexSlot, 'preview-shape');
             shapeDiv.addEventListener('pointerdown', (e) => {
                 e.stopPropagation();
                 if (this.onShapeDown) this.onShapeDown(e);
             });
-
-            const inner = document.createElement('div');
-            inner.classList.add('shape-inner');
-            if (slotData.sides === 2) {
-                inner.style.borderRadius = '50%';
-            } else {
-                inner.style.clipPath = Shape.getPolygonClipPath(slotData.sides);
-            }
-
-            shapeDiv.appendChild(inner);
             wrap.appendChild(shapeDiv);
             this.shapeDiv = shapeDiv;
-            this.shapeInner = inner;
+            this.shapeInner = shapeDiv.children[0];
         } else {
             this.shapeDiv = null;
             this.shapeInner = null;
@@ -1029,27 +980,11 @@ class TrashUI {
             slot.classList.add('trash-shadow-slot');
             this.overlay.appendChild(slot);
         } else {
-            const slotData = this.state.trashSlot;
-            const shapeDiv = document.createElement('div');
-            shapeDiv.classList.add('preview-shape', slotData.color);
-            if (slotData.attributes && slotData.attributes.includes('spawner')) {
-                shapeDiv.classList.add('spawner');
-            }
-            if (slotData.attributes && slotData.attributes.includes('mixable')) {
-                shapeDiv.classList.add('mixable');
-            }
+            const shapeDiv = createShapeElement(this.state.trashSlot, 'preview-shape');
             shapeDiv.addEventListener('pointerdown', (e) => {
                 e.stopPropagation();
                 if (this.onShapeDown) this.onShapeDown(e);
             });
-            const inner = document.createElement('div');
-            inner.classList.add('shape-inner');
-            if (slotData.sides === 2) {
-                inner.style.borderRadius = '50%';
-            } else {
-                inner.style.clipPath = Shape.getPolygonClipPath(slotData.sides);
-            }
-            shapeDiv.appendChild(inner);
             this.overlay.appendChild(shapeDiv);
         }
     }
