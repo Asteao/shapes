@@ -555,10 +555,11 @@ function forgeWheelGripSVG() {
 }
 
 class SpawnerUI {
-    constructor(state, onShapeDown, onEject) {
+    constructor(state, onShapeDown, onEject, onCountChange) {
         this.state = state;
         this.onShapeDown = onShapeDown;
         this.onEject = onEject;
+        this.onCountChange = onCountChange;
         this.btn = document.getElementById('hexagon-btn');
         this.overlay = document.getElementById('spawner-overlay');
         this.converting = false;
@@ -892,6 +893,9 @@ class SpawnerUI {
             this.spinSlot = null;
             StorageService.save(this.state.toJSON());
             this.render();
+            // The absorbed shape leaves the total; nothing else on
+            // this path refreshes the counter.
+            if (this.onCountChange) this.onCountChange();
             return;
         }
         slot.sides = 2;
@@ -1070,14 +1074,15 @@ class Game {
 
         this.counter = new ShapeCounter(this.state);
         this.spawnerUI = new SpawnerUI(this.state, (e) => this.onSpawnerShapeDown(e),
-            (slot, vx, vy, cx, cy) => this.ejectFromForge(slot, vx, vy, cx, cy));
+            (slot, vx, vy, cx, cy) => this.ejectFromForge(slot, vx, vy, cx, cy),
+            () => this.refreshCounter());
         this.trashUI = new TrashUI(this.state, (e) => this.onTrashShapeDown(e));
 
 
         // Rehydrate Shapes
         this.rehydrateShapes();
 
-        this.counter.updateDisplay(this.state.shapes.length);
+        this.refreshCounter();
 
         // Start Loops
         this.startSpawnLoop();
@@ -1100,6 +1105,17 @@ class Game {
         this.processOfflineSpawns();
     }
 
+    // The shape in the forge counts toward the total (and the cap):
+    // putting a hexagon in or taking the circle out shouldn't move
+    // the counter. Spawner slots and the trash still don't count.
+    totalShapes() {
+        return this.state.shapes.length + (this.state.hexSlot ? 1 : 0);
+    }
+
+    refreshCounter() {
+        this.counter.updateDisplay(this.totalShapes());
+    }
+
     rehydrateShapes() {
         this.state.shapes.forEach(data => {
             const shape = new Shape(data.x, data.y, data.color, data.sides, data.id, data.attributes);
@@ -1116,7 +1132,7 @@ class Game {
             this.state.lastActiveTime = Date.now();
 
             // Only spawn if we haven't reached limit
-            if (this.state.shapes.length >= MAX_SHAPES) {
+            if (this.totalShapes() >= MAX_SHAPES) {
                 StorageService.save(this.state.toJSON());
                 return;
             }
@@ -1159,7 +1175,7 @@ class Game {
         const shape = new Shape(x, y, color, sides, id, attributes);
         this.runtimeShapes.set(id, shape);
 
-        this.counter.updateDisplay(this.state.shapes.length);
+        this.refreshCounter();
         if (checkMerge) this.checkMerge(shape);
         return shape;
     }
@@ -1177,7 +1193,7 @@ class Game {
         let spawned = 0;
         const maxIterations = Math.min(spawnsNeeded, OFFLINE_SPAWN_LIMIT * 10);
         for (let i = 0; i < maxIterations && spawned < OFFLINE_SPAWN_LIMIT; i++) {
-            if (this.state.shapes.length >= MAX_SHAPES) break;
+            if (this.totalShapes() >= MAX_SHAPES) break;
             const spawnSlot = this.rng.roll();
             if (spawnSlot) {
                 this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides,
@@ -1434,7 +1450,7 @@ class Game {
         const idx = this.state.shapes.findIndex(d => d.id === shape.id);
         if (idx > -1) this.state.shapes.splice(idx, 1);
         StorageService.save(this.state.toJSON());
-        this.counter.updateDisplay(this.state.shapes.length);
+        this.refreshCounter();
     }
 
     updateDropHighlights(x, y) {
@@ -1764,7 +1780,7 @@ class Game {
         this.rng.render();
         this.spawnerUI.render();
         this.trashUI.render();
-        this.counter.updateDisplay(this.state.shapes.length);
+        this.refreshCounter();
         if (this.counter.overlay && !this.counter.overlay.classList.contains('hidden')) {
             this.counter.renderStats();
         }
@@ -1785,7 +1801,7 @@ class Game {
         this.rng.render();
         this.spawnerUI.render();
         this.trashUI.render();
-        this.counter.updateDisplay(0);
+        this.refreshCounter();
         // Refresh UI if needed
         if (this.counter.overlay && !this.counter.overlay.classList.contains('hidden')) {
             this.counter.renderStats();
