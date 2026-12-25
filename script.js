@@ -1,26 +1,50 @@
-const COLORS = ['red', 'blue', 'yellow'];
+const PRIMARY_COLORS = ['red', 'blue', 'yellow'];
 
-// The hex forge has one edge per colour, in colour-wheel order
-// clockwise from the top-right edge: the three primaries, with each
-// secondary sitting between the two primaries that mix to make it.
-// Forging a spawner hexagon fills in its colour's edge.
-const FORGE_EDGE_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
-const FORGE_EDGE_HEX = {
+// The colour wheel, clockwise from the forge's top-right edge: the
+// three primaries, with each secondary sitting between the two
+// primaries that mix to make it. The hex forge has one edge per
+// colour in this order; forging a spawner hexagon fills its edge.
+// COLOR_HEX is the single source of truth for colour values: shape
+// elements carry it as a CSS variable and the stylesheet derives
+// the plain/spawner alphas from it.
+const COLOR_WHEEL = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
+const COLOR_HEX = {
     red: '#FF4757', orange: '#FF8C42', yellow: '#FFD32A',
     green: '#2ED573', blue: '#1E90FF', purple: '#A55EEA'
 };
+
+const SHAPE_SIZE = 80;
+const SHAPE_HALF = SHAPE_SIZE / 2;
+
+function hasAttr(data, attr) {
+    return !!(data.attributes && data.attributes.includes(attr));
+}
+
+// A shape as stored in a spawner slot, the forge, or the trash:
+// identity and position dropped, attributes copied.
+function slotDataOf(shape) {
+    return {
+        color: shape.color,
+        sides: shape.sides,
+        attributes: [...(shape.attributes || [])]
+    };
+}
+
+function saveState(state) {
+    StorageService.save(state.toJSON());
+}
 // Two mixable circles mix only if their colours are two steps apart
 // on the wheel; the result is the colour between them (red + yellow =
 // orange, orange + green = yellow, ...). Adjacent colours (red +
 // orange) and opposites (red + green) do nothing. With six colours
 // this never produces a tertiary.
 function mixedColor(a, b) {
-    const i = FORGE_EDGE_COLORS.indexOf(a);
-    const j = FORGE_EDGE_COLORS.indexOf(b);
+    const i = COLOR_WHEEL.indexOf(a);
+    const j = COLOR_WHEEL.indexOf(b);
     if (i < 0 || j < 0) return null;
     const diff = (j - i + 6) % 6;
-    if (diff === 2) return FORGE_EDGE_COLORS[(i + 1) % 6];
-    if (diff === 4) return FORGE_EDGE_COLORS[(i + 5) % 6];
+    if (diff === 2) return COLOR_WHEEL[(i + 1) % 6];
+    if (diff === 4) return COLOR_WHEEL[(i + 5) % 6];
     return null;
 }
 
@@ -51,9 +75,9 @@ class GameState {
 
     getDefaultSlots() {
         return [
-            { color: COLORS[0], sides: 2, attributes: ["spawner"] },
-            { color: COLORS[1], sides: 2, attributes: ["spawner"] },
-            { color: COLORS[2], sides: 2, attributes: ["spawner"] }
+            { color: PRIMARY_COLORS[0], sides: 2, attributes: ["spawner"] },
+            { color: PRIMARY_COLORS[1], sides: 2, attributes: ["spawner"] },
+            { color: PRIMARY_COLORS[2], sides: 2, attributes: ["spawner"] }
         ];
     }
 
@@ -94,7 +118,7 @@ class GameState {
         state.hexSlot = data.hexSlot ?? null;
         state.trashSlot = data.trashSlot ?? null;
         state.forgeEdges = Array.isArray(data.forgeEdges)
-            ? [...new Set(data.forgeEdges.filter(c => FORGE_EDGE_COLORS.includes(c)))]
+            ? [...new Set(data.forgeEdges.filter(c => COLOR_WHEEL.includes(c)))]
             : [];
         return state;
     }
@@ -104,7 +128,7 @@ class GameState {
 // Imported text is untrusted (it may be truncated or not a Shapes save
 // at all), so it is checked and normalised into a fresh state before
 // anything on the board is touched.
-const SAVE_COLORS = FORGE_EDGE_COLORS;
+const SAVE_COLORS = COLOR_WHEEL;
 
 function validateShapeData(data, requirePosition) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
@@ -210,7 +234,7 @@ function parseImportedState(text) {
     }
     const forgeEdges = data.forgeEdges ?? [];
     if (!Array.isArray(forgeEdges) ||
-        !forgeEdges.every(c => FORGE_EDGE_COLORS.includes(c))) {
+        !forgeEdges.every(c => COLOR_WHEEL.includes(c))) {
         throw new Error('That save has damaged forge upgrades.');
     }
     const state = GameState.fromJSON({
@@ -257,8 +281,8 @@ class Shape {
         this.color = color;
         this.sides = sides; // 2 for circle, 3 for triangle, 4 square, etc.
         this.attributes = attributes;
-        this.width = 80;
-        this.height = 80;
+        this.width = SHAPE_SIZE;
+        this.height = SHAPE_SIZE;
         this.element = null;
 
         this.init();
@@ -355,7 +379,7 @@ class ShapeCounter {
     renderStats() {
         this.overlay.innerHTML = '';
 
-        FORGE_EDGE_COLORS.forEach(color => {
+        COLOR_WHEEL.forEach(color => {
             const colDiv = document.createElement('div');
             colDiv.classList.add('stat-column');
 
@@ -393,15 +417,15 @@ class ShapeCounter {
     }
 }
 
-class RNG {
+class SpawnerSlots {
     constructor(state, onShapeDown) {
         this.state = state;
         this.onShapeDown = onShapeDown;
-        this.diceBtn = document.getElementById('dice-btn');
+        this.btn = document.getElementById('dice-btn');
         this.overlay = document.getElementById('rng-overlay');
 
-        if (this.diceBtn) {
-            this.diceBtn.addEventListener('click', (e) => {
+        if (this.btn) {
+            this.btn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 this.toggle();
             });
@@ -433,7 +457,7 @@ class RNG {
     checkDrop(x, y) {
         const panelOpen = this.overlay && !this.overlay.classList.contains('hidden');
         const onPanel = panelOpen && isPointInElement(this.overlay, x, y);
-        const onButton = isPointInElement(this.diceBtn, x, y);
+        const onButton = isPointInElement(this.btn, x, y);
         if (!onPanel && !onButton) return -1;
 
         if (onPanel) {
@@ -452,7 +476,7 @@ class RNG {
     clearSlot(index) {
         this.state.rngSlots[index] = null;
         this.render();
-        StorageService.save(this.state.toJSON());
+        saveState(this.state);
     }
 
     toggle() {
@@ -515,17 +539,15 @@ class RNG {
 // clip-path, so a seated hexagon's edges coincide with the outline.
 const FORGE_HEX_POINTS = [[50, 0], [93.3, 25], [93.3, 75], [50, 100], [6.7, 75], [6.7, 25]];
 
-function forgeEdgesSVG(filledColors, pendingColor, opts) {
-    const lines = FORGE_EDGE_COLORS.map((color, i) => {
+function forgeEdgesSVG(filledColors, opts) {
+    const lines = COLOR_WHEEL.map((color, i) => {
         const [x1, y1] = FORGE_HEX_POINTS[i];
         const [x2, y2] = FORGE_HEX_POINTS[(i + 1) % 6];
         const filled = filledColors.includes(color);
-        const pending = color === pendingColor;
-        const stroke = (filled || pending) ? FORGE_EDGE_HEX[color] : opts.emptyStroke;
-        const width = filled ? opts.filledWidth : (pending ? opts.filledWidth : opts.emptyWidth);
-        const opacity = pending && !filled ? ' opacity="0.55"' : '';
-        const glow = filled ? ` style="filter: drop-shadow(0 0 4px ${FORGE_EDGE_HEX[color]})"` : '';
-        return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${width}" stroke-linecap="round"${opacity}${glow}/>`;
+        const stroke = filled ? COLOR_HEX[color] : opts.emptyStroke;
+        const width = filled ? opts.filledWidth : opts.emptyWidth;
+        const glow = filled ? ` style="filter: drop-shadow(0 0 4px ${COLOR_HEX[color]})"` : '';
+        return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${width}" stroke-linecap="round"${glow}/>`;
     }).join('');
     const points = FORGE_HEX_POINTS.map(pt => pt.join(',')).join(' ');
     return `<svg viewBox="0 0 100 100" aria-hidden="true">` +
@@ -554,7 +576,7 @@ function forgeWheelGripSVG() {
         `stroke-linecap="round">${marks.join('')}</g></svg>`;
 }
 
-class SpawnerUI {
+class ForgeUI {
     constructor(state, onShapeDown, onEject, onCountChange) {
         this.state = state;
         this.onShapeDown = onShapeDown;
@@ -632,7 +654,7 @@ class SpawnerUI {
         // The corner button carries the same filled edges, so the
         // upgrade stays visible with the panel closed.
         if (this.btn) {
-            this.btn.innerHTML = forgeEdgesSVG(this.state.forgeEdges, this.pendingEdge, {
+            this.btn.innerHTML = forgeEdgesSVG(this.state.forgeEdges, {
                 fill: 'rgba(255, 255, 255, 0.1)',
                 emptyStroke: 'rgba(255, 255, 255, 0.25)',
                 emptyWidth: 4, filledWidth: 6
@@ -664,7 +686,7 @@ class SpawnerUI {
         wrap.classList.add('forge-slot-wrap');
         const outline = document.createElement('div');
         outline.classList.add('forge-outline');
-        outline.innerHTML = forgeEdgesSVG(this.state.forgeEdges, this.pendingEdge, {
+        outline.innerHTML = forgeEdgesSVG(this.state.forgeEdges, {
             fill: 'rgba(255, 255, 255, 0.03)',
             emptyStroke: 'rgba(255, 255, 255, 0.16)',
             emptyWidth: 3.5, filledWidth: 5
@@ -750,13 +772,12 @@ class SpawnerUI {
                 this.shapeInner.style.clipPath = this.morphClip(progress);
                 this.shapeInner.style.borderRadius = `${progress * 50}%`;
                 const slot = this.state.hexSlot;
-                const alreadySpawner = slot.attributes &&
-                    slot.attributes.includes('spawner');
+                const alreadySpawner = hasAttr(slot, 'spawner');
                 if (!alreadySpawner) {
                     // Colour deepens and the spawner black border grows
                     // in step with the turn, instead of snapping on at
                     // conversion.
-                    const hex = FORGE_EDGE_HEX[slot.color] || '#ffffff';
+                    const hex = COLOR_HEX[slot.color] || '#ffffff';
                     const r = parseInt(hex.slice(1, 3), 16);
                     const g = parseInt(hex.slice(3, 5), 16);
                     const b = parseInt(hex.slice(5, 7), 16);
@@ -883,15 +904,15 @@ class SpawnerUI {
     convertNow(flung) {
         const slot = this.state.hexSlot;
         if (!slot) return;
-        const isUpgrade = slot.attributes && slot.attributes.includes('spawner') &&
-            FORGE_EDGE_COLORS.includes(slot.color) &&
+        const isUpgrade = hasAttr(slot, 'spawner') &&
+            COLOR_WHEEL.includes(slot.color) &&
             !this.state.forgeEdges.includes(slot.color);
         if (isUpgrade) {
             // Absorbed into the forge edge; nothing to eject.
             this.state.forgeEdges.push(slot.color);
             this.state.hexSlot = null;
             this.spinSlot = null;
-            StorageService.save(this.state.toJSON());
+            saveState(this.state);
             this.render();
             // The absorbed shape leaves the total; nothing else on
             // this path refreshes the counter.
@@ -900,8 +921,8 @@ class SpawnerUI {
         }
         slot.sides = 2;
         if (!slot.attributes) slot.attributes = [];
-        if (!slot.attributes.includes('spawner')) slot.attributes.push('spawner');
-        StorageService.save(this.state.toJSON());
+        if (!hasAttr(slot, 'spawner')) slot.attributes.push('spawner');
+        saveState(this.state);
         if (flung) {
             this.eject();
         } else {
@@ -1047,7 +1068,7 @@ class TrashUI {
             // it may have been dragged back out mid-animation.
             if (this.state.trashSlot === slot) {
                 this.state.trashSlot = null;
-                StorageService.save(this.state.toJSON());
+                saveState(this.state);
             }
             this.render();
         }, 400);
@@ -1070,10 +1091,10 @@ class Game {
         this.dragSource = null;  // slot/forge a shape was pulled from, for refused drops
         this.pendingExtraction = null; // panel shape pressed but not yet dragged
 
-        this.rng = new RNG(this.state, (idx, e) => this.onRngShapeDown(idx, e));
+        this.slots = new SpawnerSlots(this.state, (idx, e) => this.onRngShapeDown(idx, e));
 
         this.counter = new ShapeCounter(this.state);
-        this.spawnerUI = new SpawnerUI(this.state, (e) => this.onSpawnerShapeDown(e),
+        this.forge = new ForgeUI(this.state, (e) => this.onSpawnerShapeDown(e),
             (slot, vx, vy, cx, cy) => this.ejectFromForge(slot, vx, vy, cx, cy),
             () => this.refreshCounter());
         this.trashUI = new TrashUI(this.state, (e) => this.onTrashShapeDown(e));
@@ -1133,20 +1154,20 @@ class Game {
 
             // Only spawn if we haven't reached limit
             if (this.totalShapes() >= MAX_SHAPES) {
-                StorageService.save(this.state.toJSON());
+                saveState(this.state);
                 return;
             }
 
-            const spawnSlot = this.rng.roll();
+            const spawnSlot = this.slots.roll();
             if (spawnSlot) {
                 this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides,
-                    spawnSlot.attributes.includes('spawner') ? [] : [...spawnSlot.attributes]);
+                    hasAttr(spawnSlot, 'spawner') ? [] : [...spawnSlot.attributes]);
                 // Consume spawn slot if not spawner
-                if (!spawnSlot.attributes.includes('spawner')) {
-                    this.rng.clearSlot(spawnSlot.index);
+                if (!hasAttr(spawnSlot, 'spawner')) {
+                    this.slots.clearSlot(spawnSlot.index);
                 }
             }
-            StorageService.save(this.state.toJSON());
+            saveState(this.state);
         }, SPAWN_INTERVAL);
     }
 
@@ -1160,7 +1181,7 @@ class Game {
         }
 
         if (color === undefined) {
-            color = COLORS[Math.floor(Math.random() * COLORS.length)];
+            color = PRIMARY_COLORS[Math.floor(Math.random() * PRIMARY_COLORS.length)];
         }
 
         const id = Math.random().toString(36).substr(2, 9);
@@ -1194,20 +1215,20 @@ class Game {
         const maxIterations = Math.min(spawnsNeeded, OFFLINE_SPAWN_LIMIT * 10);
         for (let i = 0; i < maxIterations && spawned < OFFLINE_SPAWN_LIMIT; i++) {
             if (this.totalShapes() >= MAX_SHAPES) break;
-            const spawnSlot = this.rng.roll();
+            const spawnSlot = this.slots.roll();
             if (spawnSlot) {
                 this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides,
-                    spawnSlot.attributes.includes('spawner') ? [] : [...spawnSlot.attributes]);
+                    hasAttr(spawnSlot, 'spawner') ? [] : [...spawnSlot.attributes]);
                 spawned++;
                 // Consume spawn slot if not spawner
-                if (!spawnSlot.attributes.includes('spawner')) {
-                    this.rng.clearSlot(spawnSlot.index);
+                if (!hasAttr(spawnSlot, 'spawner')) {
+                    this.slots.clearSlot(spawnSlot.index);
                 }
             }
         }
 
         this.state.lastActiveTime = now;
-        StorageService.save(this.state.toJSON());
+        saveState(this.state);
     }
 
     // Pressing a shape in a panel only starts an extraction once the pointer
@@ -1224,9 +1245,9 @@ class Game {
 
     // A flung forge wheel launches the converted shape onto the board.
     ejectFromForge(slot, vx, vy, cx, cy) {
-        const shape = this.spawnShape(cx - 40, cy - 40, slot.color, slot.sides,
+        const shape = this.spawnShape(cx - SHAPE_HALF, cy - SHAPE_HALF, slot.color, slot.sides,
             [...(slot.attributes || [])], false);
-        StorageService.save(this.state.toJSON());
+        saveState(this.state);
         this.flyShape(shape, vx, vy);
     }
 
@@ -1236,7 +1257,7 @@ class Game {
             shape.element.style.transform = '';
             const data = this.state.shapes.find(d => d.id === shape.id);
             if (data) { data.x = shape.x; data.y = shape.y; }
-            StorageService.save(this.state.toJSON());
+            saveState(this.state);
             this.checkMerge(shape);
         };
         if (typeof requestAnimationFrame !== 'function') { settle(); return; }
@@ -1255,8 +1276,8 @@ class Game {
             vy *= friction;
             shape.x += vx * dt;
             shape.y += vy * dt;
-            const maxX = window.innerWidth - 80;
-            const maxY = window.innerHeight - 80;
+            const maxX = window.innerWidth - SHAPE_SIZE;
+            const maxY = window.innerHeight - SHAPE_SIZE;
             if (shape.x < 0) { shape.x = 0; vx = -vx * 0.78; }
             if (shape.x > maxX) { shape.x = maxX; vx = -vx * 0.78; }
             if (shape.y < 0) { shape.y = 0; vy = -vy * 0.78; }
@@ -1302,15 +1323,15 @@ class Game {
         if (pending.type === 'rng') {
             slot = this.state.rngSlots[pending.index];
             if (!slot) return;
-            this.rng.clearSlot(pending.index);
+            this.slots.clearSlot(pending.index);
             this.dragSource = { type: 'rng', index: pending.index };
         } else if (pending.type === 'forge') {
             slot = this.state.hexSlot;
             if (!slot) return;
             this.state.hexSlot = null;
-            this.spawnerUI.converting = false;
-            this.spawnerUI.render();
-            StorageService.save(this.state.toJSON());
+            this.forge.converting = false;
+            this.forge.render();
+            saveState(this.state);
             this.dragSource = { type: 'forge' };
         } else {
             slot = this.state.trashSlot;
@@ -1318,20 +1339,20 @@ class Game {
             this.state.trashSlot = null;
             this.trashUI.deleting = false;
             this.trashUI.render();
-            StorageService.save(this.state.toJSON());
+            saveState(this.state);
             this.dragSource = { type: 'trash' };
         }
 
         // Spawn at the cursor without a merge check, so picking a shape up
         // can't merge it before the player has even moved it.
         const shape = this.spawnShape(
-            e.clientX - 40, e.clientY - 40,
+            e.clientX - SHAPE_HALF, e.clientY - SHAPE_HALF,
             slot.color, slot.sides, [...(slot.attributes || [])], false
         );
 
         this.draggedShape = shape;
         this.dragPointerId = e.pointerId;
-        this.dragOffset = { x: 40, y: 40 };
+        this.dragOffset = { x: SHAPE_HALF, y: SHAPE_HALF };
         this.dragStart = null;
         shape.element.style.transition = 'none';
         shape.element.style.zIndex = '3000';
@@ -1348,20 +1369,16 @@ class Game {
     returnDraggedShape() {
         const shape = this.draggedShape;
         if (this.dragSource) {
-            const slotData = {
-                color: shape.color,
-                sides: shape.sides,
-                attributes: [...shape.attributes]
-            };
+            const slotData = slotDataOf(shape);
             if (this.dragSource.type === 'rng' && this.state.rngSlots[this.dragSource.index] === null) {
                 this.state.rngSlots[this.dragSource.index] = slotData;
-                this.rng.render();
+                this.slots.render();
                 this.removeShape(shape);
                 return;
             }
             if (this.dragSource.type === 'forge' && this.state.hexSlot === null) {
                 this.state.hexSlot = slotData;
-                this.spawnerUI.render();
+                this.forge.render();
                 this.removeShape(shape);
                 return;
             }
@@ -1380,7 +1397,7 @@ class Game {
                 shapeData.y = this.dragStart.y;
             }
         }
-        StorageService.save(this.state.toJSON());
+        saveState(this.state);
     }
 
     // A refused drop used to teleport the shape back to where the
@@ -1390,7 +1407,7 @@ class Game {
     // stays visible and grabbable, on the side it was dropped.
     settleRefusedDrop(e, ui, inset = 0) {
         const shape = this.draggedShape;
-        const btn = ui.btn || ui.diceBtn;
+        const btn = ui.btn;
         const panelOpen = ui.overlay && !ui.overlay.classList.contains('hidden');
         const el = panelOpen ? ui.overlay : btn;
         const rect = el.getBoundingClientRect();
@@ -1404,15 +1421,15 @@ class Game {
         // Where the shape's centre is now, and the direction from the
         // panel centre out to it (falling back to where the drag
         // started, then up, if it was dropped dead centre).
-        let dx = (shape.x + 40) - cx;
-        let dy = (shape.y + 40) - cy;
+        let dx = (shape.x + SHAPE_HALF) - cx;
+        let dy = (shape.y + SHAPE_HALF) - cy;
         if (Math.hypot(dx, dy) < 1 && this.dragStart) {
-            dx = (this.dragStart.x + 40) - cx;
-            dy = (this.dragStart.y + 40) - cy;
+            dx = (this.dragStart.x + SHAPE_HALF) - cx;
+            dy = (this.dragStart.y + SHAPE_HALF) - cy;
         }
         const baseAngle = Math.hypot(dx, dy) < 1
             ? -Math.PI / 2 : Math.atan2(dy, dx);
-        const dropDist = Math.hypot((shape.x + 40) - cx, (shape.y + 40) - cy);
+        const dropDist = Math.hypot((shape.x + SHAPE_HALF) - cx, (shape.y + SHAPE_HALF) - cy);
         const dist = Math.max(dropDist, clear);
 
         // Try the drop direction first, then swing around either way
@@ -1422,11 +1439,11 @@ class Game {
         for (let i = 0; i <= 24; i++) {
             const swing = Math.ceil(i / 2) * (Math.PI / 12) * (i % 2 ? 1 : -1);
             const a = baseAngle + swing;
-            const x = Math.min(Math.max(cx + Math.cos(a) * dist - 40, 0),
-                window.innerWidth - 80);
-            const y = Math.min(Math.max(cy + Math.sin(a) * dist - 40, 0),
-                window.innerHeight - 80);
-            const clearance = Math.hypot((x + 40) - cx, (y + 40) - cy);
+            const x = Math.min(Math.max(cx + Math.cos(a) * dist - SHAPE_HALF, 0),
+                window.innerWidth - SHAPE_SIZE);
+            const y = Math.min(Math.max(cy + Math.sin(a) * dist - SHAPE_HALF, 0),
+                window.innerHeight - SHAPE_SIZE);
+            const clearance = Math.hypot((x + SHAPE_HALF) - cx, (y + SHAPE_HALF) - cy);
             if (!best || clearance > best.clearance) {
                 best = { x, y, clearance };
             }
@@ -1441,7 +1458,7 @@ class Game {
         }
         // It landed on the board like any other drop, so it can merge.
         this.checkMerge(shape);
-        StorageService.save(this.state.toJSON());
+        saveState(this.state);
     }
 
     removeShape(shape) {
@@ -1449,24 +1466,24 @@ class Game {
         this.runtimeShapes.delete(shape.id);
         const idx = this.state.shapes.findIndex(d => d.id === shape.id);
         if (idx > -1) this.state.shapes.splice(idx, 1);
-        StorageService.save(this.state.toJSON());
+        saveState(this.state);
         this.refreshCounter();
     }
 
     updateDropHighlights(x, y) {
-        const rngTarget = this.rng.checkDrop(x, y) !== -1;
-        const forgeTarget = this.spawnerUI.checkDrop(x, y);
+        const rngTarget = this.slots.checkDrop(x, y) !== -1;
+        const forgeTarget = this.forge.checkDrop(x, y);
         const trashTarget = this.trashUI.checkDrop(x, y);
-        this.rng.diceBtn.classList.toggle('drop-hover', rngTarget);
-        this.rng.overlay.classList.toggle('drop-hover', rngTarget);
-        this.spawnerUI.btn.classList.toggle('drop-hover', forgeTarget);
-        this.spawnerUI.overlay.classList.toggle('drop-hover', forgeTarget);
+        this.slots.diceBtn.classList.toggle('drop-hover', rngTarget);
+        this.slots.overlay.classList.toggle('drop-hover', rngTarget);
+        this.forge.btn.classList.toggle('drop-hover', forgeTarget);
+        this.forge.overlay.classList.toggle('drop-hover', forgeTarget);
         this.trashUI.btn.classList.toggle('drop-hover', trashTarget);
         this.trashUI.overlay.classList.toggle('drop-hover', trashTarget);
     }
 
     clearDropHighlights() {
-        [this.rng.diceBtn, this.rng.overlay, this.spawnerUI.btn, this.spawnerUI.overlay, this.trashUI.btn, this.trashUI.overlay]
+        [this.slots.diceBtn, this.slots.overlay, this.forge.btn, this.forge.overlay, this.trashUI.btn, this.trashUI.overlay]
             .forEach(el => el && el.classList.remove('drop-hover'));
     }
 
@@ -1586,22 +1603,18 @@ class Game {
             this.dragSource = null;
         };
 
-        // Drop on the RNG panel or dice button: stock the shape in a slot
-        const dropSlotIndex = this.rng.checkDrop(e.clientX, e.clientY);
+        // Drop on the spawner panel or dice button: stock the shape in a slot
+        const dropSlotIndex = this.slots.checkDrop(e.clientX, e.clientY);
         if (dropSlotIndex >= 0) {
-            this.state.rngSlots[dropSlotIndex] = {
-                color: this.draggedShape.color,
-                sides: this.draggedShape.sides,
-                attributes: [...this.draggedShape.attributes]
-            };
-            this.rng.render();
+            this.state.rngSlots[dropSlotIndex] = slotDataOf(this.draggedShape);
+            this.slots.render();
             this.removeShape(this.draggedShape);
             finishDrag();
             return;
         }
         if (dropSlotIndex === -2) {
             // On the panel/button but every slot is full
-            this.settleRefusedDrop(e, this.rng);
+            this.settleRefusedDrop(e, this.slots);
             finishDrag();
             return;
         }
@@ -1609,11 +1622,7 @@ class Game {
         // Drop on the trash panel or trash button: any shape fits
         if (this.trashUI.checkDrop(e.clientX, e.clientY)) {
             if (this.state.trashSlot === null) {
-                this.state.trashSlot = {
-                    color: this.draggedShape.color,
-                    sides: this.draggedShape.sides,
-                    attributes: [...this.draggedShape.attributes]
-                };
+                this.state.trashSlot = slotDataOf(this.draggedShape);
                 this.trashUI.render();
                 this.removeShape(this.draggedShape);
             } else {
@@ -1624,22 +1633,18 @@ class Game {
         }
 
         // Drop on the forge panel or hexagon button
-        if (this.spawnerUI.checkDrop(e.clientX, e.clientY)) {
+        if (this.forge.checkDrop(e.clientX, e.clientY)) {
             if (this.draggedShape.sides === 6 && this.state.hexSlot === null) {
-                this.state.hexSlot = {
-                    color: this.draggedShape.color,
-                    sides: this.draggedShape.sides,
-                    attributes: [...this.draggedShape.attributes]
-                };
+                this.state.hexSlot = slotDataOf(this.draggedShape);
                 // The hexagon waits in the forge, button pulsing, until
                 // the player presses the corner hex to convert it.
-                this.spawnerUI.render();
+                this.forge.render();
                 this.removeShape(this.draggedShape);
             } else {
                 // Not a hexagon, or the forge is already occupied:
                 // refuse the drop rather than overwriting what's in
                 // there, but leave the shape beside the wheel.
-                this.settleRefusedDrop(e, this.spawnerUI, 24);
+                this.settleRefusedDrop(e, this.forge, 24);
             }
             finishDrag();
             return;
@@ -1647,7 +1652,7 @@ class Game {
 
         // Check Merges
         this.checkMerge(this.draggedShape);
-        StorageService.save(this.state.toJSON());
+        saveState(this.state);
         finishDrag();
     }
 
@@ -1744,10 +1749,10 @@ class Game {
         // Let's use distance between centers.
         // width matches CSS 80px.
         const d = Math.hypot(
-            (s1.x + 40) - (s2.x + 40),
-            (s1.y + 40) - (s2.y + 40)
+            (s1.x + SHAPE_HALF) - (s2.x + SHAPE_HALF),
+            (s1.y + SHAPE_HALF) - (s2.y + SHAPE_HALF)
         );
-        return d < 80; // Touching if distance < diameter (or width)
+        return d < SHAPE_SIZE; // Touching if distance < diameter (or width)
     }
 
     async exportSaveText() {
@@ -1775,10 +1780,10 @@ class Game {
         this.state.hexSlot = imported.hexSlot;
         this.state.trashSlot = imported.trashSlot;
         this.state.forgeEdges = imported.forgeEdges;
-        StorageService.save(this.state.toJSON());
+        saveState(this.state);
         this.rehydrateShapes();
-        this.rng.render();
-        this.spawnerUI.render();
+        this.slots.render();
+        this.forge.render();
         this.trashUI.render();
         this.refreshCounter();
         if (this.counter.overlay && !this.counter.overlay.classList.contains('hidden')) {
@@ -1796,10 +1801,10 @@ class Game {
         this.state.reset();
 
         // Save once
-        StorageService.save(this.state.toJSON());
+        saveState(this.state);
 
-        this.rng.render();
-        this.spawnerUI.render();
+        this.slots.render();
+        this.forge.render();
         this.trashUI.render();
         this.refreshCounter();
         // Refresh UI if needed

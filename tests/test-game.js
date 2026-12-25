@@ -2,7 +2,7 @@
 // game's own functions. Run with: node tests/test-game.js
 const fs=require('fs'), vm=require('vm'), assert=require('assert');
 class El{
- constructor(tag='div'){this.tagName=tag;this.children=[];this.style={};this.dataset={};this._classes=new Set(['hidden']);this.listeners={};this.textContent='';this._innerHTML='';}
+ constructor(tag='div'){this.tagName=tag;this.children=[];this.style={setProperty(k,v){this[k]=v;}};this.dataset={};this._classes=new Set(['hidden']);this.listeners={};this.textContent='';this._innerHTML='';}
  get classList(){const s=this._classes;return{add:(...c)=>c.forEach(x=>s.add(x)),remove:(...c)=>c.forEach(x=>s.delete(x)),toggle:(c,f)=>{f===undefined?(s.has(c)?s.delete(c):s.add(c)):(f?s.add(c):s.delete(c))},contains:c=>s.has(c)};}
  set innerHTML(v){this._innerHTML=v;if(v==='')this.children=[];}
  get innerHTML(){return this._innerHTML;}
@@ -62,7 +62,7 @@ const game=ctx.__game;
  const stateRef=game.state;
  game.applyImportedState(imported);
  assert.strictEqual(game.state,stateRef,'state object identity kept for UI refs');
- assert.strictEqual(game.rng.state,game.state);
+ assert.strictEqual(game.slots.state,game.state);
  assert.strictEqual(game.runtimeShapes.size,4);
  assert.strictEqual(JSON.parse(store.get('game_state')).shapes.length,4,'persisted');
  // invalid inputs leave board untouched
@@ -96,25 +96,25 @@ const game=ctx.__game;
  // --- forge upgrades ---
  assert.strictEqual(JSON.stringify(game.state.forgeEdges),JSON.stringify([]));
  game.state.hexSlot={color:'red',sides:6,attributes:['spawner']};
- game.spawnerUI.render();
- assert.ok(game.spawnerUI.awaitingConversion);
- game.spawnerUI.animateConversion();
+ game.forge.render();
+ assert.ok(game.forge.awaitingConversion);
+ game.forge.animateConversion();
  await sleep(750);
  assert.strictEqual(JSON.stringify(game.state.forgeEdges,['red']),JSON.stringify(['red']));
  assert.strictEqual(game.state.hexSlot,null,'spawner hex absorbed');
  assert.strictEqual(JSON.stringify(JSON.parse(store.get('game_state')).forgeEdges),'["red"]');
- game.spawnerUI.render();
+ game.forge.render();
  assert.ok(byId['spawner-overlay'].children[1].children[0]._innerHTML.includes('#FF4757'),'slot shows red edge');
  assert.ok(byId['hexagon-btn']._innerHTML.includes('#FF4757'),'corner button shows red edge');
  // repeat colour: converts to spawner circle instead of wasting it
  game.state.hexSlot={color:'red',sides:6,attributes:['spawner']};
- game.spawnerUI.render(); game.spawnerUI.animateConversion();
+ game.forge.render(); game.forge.animateConversion();
  await sleep(550);
  assert.strictEqual(game.state.hexSlot.sides,2,'repeat red converts to circle');
  assert.strictEqual(JSON.stringify(game.state.forgeEdges),JSON.stringify(['red']));
  // plain hex still converts, edges untouched
  game.state.hexSlot={color:'blue',sides:6,attributes:[]};
- game.spawnerUI.render(); game.spawnerUI.animateConversion();
+ game.forge.render(); game.forge.animateConversion();
  await sleep(550);
  assert.strictEqual(game.state.hexSlot.sides,2);
  assert.ok(game.state.hexSlot.attributes.includes('spawner'));
@@ -182,15 +182,15 @@ const game=ctx.__game;
  };
  game.reset();
  game.state.hexSlot={color:'red',sides:6,attributes:[]};
- game.spawnerUI.render();
- spinWheel(game.spawnerUI,600); // slow full turn: converts, stays seated
+ game.forge.render();
+ spinWheel(game.forge,600); // slow full turn: converts, stays seated
  assert.strictEqual(game.state.hexSlot.sides,2,'slow wheel turn converts');
  assert.ok(game.state.hexSlot.attributes.includes('spawner'));
  game.reset();
  game.state.hexSlot={color:'blue',sides:6,attributes:[]};
- game.spawnerUI.render();
+ game.forge.render();
  const boardBefore=game.state.shapes.length;
- spinWheel(game.spawnerUI,30); // fling: converts and ejects onto board
+ spinWheel(game.forge,30); // fling: converts and ejects onto board
  assert.strictEqual(game.state.hexSlot,null,'flung wheel ejects');
  assert.strictEqual(game.state.shapes.length,boardBefore+1,'ejected shape on board');
  const ejected=game.state.shapes.at(-1);
@@ -199,8 +199,8 @@ const game=ctx.__game;
  assert.ok(ejected.attributes.includes('spawner'));
  game.reset();
  game.state.hexSlot={color:'yellow',sides:6,attributes:['spawner']};
- game.spawnerUI.render();
- spinWheel(game.spawnerUI,30); // spawner hex: absorbed into edge, no eject
+ game.forge.render();
+ spinWheel(game.forge,30); // spawner hex: absorbed into edge, no eject
  assert.strictEqual(game.state.hexSlot,null);
  assert.ok(game.state.forgeEdges.includes('yellow'),'wheel spin fills forge edge');
  assert.strictEqual(game.state.shapes.length,0,'nothing ejected on upgrade');
