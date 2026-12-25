@@ -205,5 +205,16 @@ const game=ctx.__game;
  assert.ok(game.state.forgeEdges.includes('yellow'),'wheel spin fills forge edge');
  assert.strictEqual(game.state.shapes.length,0,'nothing ejected on upgrade');
  game.reset();
+ // dragging a board shape moves it (exercises drop highlights,
+ // which touch every panel button)
+ const dragged=game.spawnShape(100,100,'red',2,[]);
+ game.draggedShape=dragged; game.dragPointerId=9;
+ game.dragOffset={x:40,y:40}; game.dragStart={x:100,y:100}; game.dragSource=null;
+ game.onPointerMove({clientX:300,clientY:260,pointerId:9});
+ assert.strictEqual(dragged.x,260,'drag moves shape x');
+ assert.strictEqual(dragged.y,220,'drag moves shape y');
+ game.clearDropHighlights();
+ game.draggedShape=null;
+ game.reset();
 console.log('ALL TESTS PASSED');
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -1409,7 +1409,7 @@ class Game {
         const rngTarget = this.slots.checkDrop(x, y) !== -1;
         const forgeTarget = this.forge.checkDrop(x, y);
         const trashTarget = this.trashUI.checkDrop(x, y);
-        this.slots.diceBtn.classList.toggle('drop-hover', rngTarget);
+        this.slots.btn.classList.toggle('drop-hover', rngTarget);
         this.slots.overlay.classList.toggle('drop-hover', rngTarget);
         this.forge.btn.classList.toggle('drop-hover', forgeTarget);
         this.forge.overlay.classList.toggle('drop-hover', forgeTarget);
@@ -1418,7 +1418,7 @@ class Game {
     }
 
     clearDropHighlights() {
-        [this.slots.diceBtn, this.slots.overlay, this.forge.btn, this.forge.overlay, this.trashUI.btn, this.trashUI.overlay]
+        [this.slots.btn, this.slots.overlay, this.forge.btn, this.forge.overlay, this.trashUI.btn, this.trashUI.overlay]
             .forEach(el => el && el.classList.remove('drop-hover'));
     }
 
