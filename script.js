@@ -1413,6 +1413,7 @@ class Game {
         this.rehydrateShapes();
         this.rehydrateBots();
         this.syncForgeBot();
+        this.clampIntoView();
 
         this.refreshCounter();
 
@@ -1424,6 +1425,7 @@ class Game {
         window.addEventListener('pointermove', (e) => this.onPointerMove(e));
         window.addEventListener('pointerup', (e) => this.onPointerUp(e));
         window.addEventListener('pointercancel', (e) => this.onPointerCancel(e));
+        window.addEventListener('resize', () => this.clampIntoView());
 
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
@@ -1453,6 +1455,37 @@ class Game {
             const shape = new Shape(data.x, data.y, data.color, data.sides, data.id, data.attributes);
             this.runtimeShapes.set(data.id, shape);
         });
+    }
+
+    // Pull anything off-screen back into view: after a window
+    // resize, and on load/import when a save came from a bigger
+    // screen. Shapes and bots keep their relative layout; only
+    // the ones outside the visible area move, to the nearest edge.
+    clampIntoView() {
+        const maxX = Math.max(0, window.innerWidth - SHAPE_SIZE);
+        const maxY = Math.max(0, window.innerHeight - SHAPE_SIZE);
+        const clamp = (v, max) => Math.min(Math.max(v, 0), max);
+        let moved = false;
+        this.runtimeShapes.forEach(shape => {
+            if (shape === this.draggedShape) return;
+            const x = clamp(shape.x, maxX), y = clamp(shape.y, maxY);
+            if (x === shape.x && y === shape.y) return;
+            shape.setPosition(x, y);
+            const data = this.state.shapes.find(d => d.id === shape.id);
+            if (data) { data.x = x; data.y = y; }
+            moved = true;
+        });
+        this.bots.forEach(bot => {
+            if (bot.data.id === this.state.botInForge) return;
+            const x = clamp(bot.data.x, maxX), y = clamp(bot.data.y, maxY);
+            if (x === bot.data.x && y === bot.data.y) return;
+            bot.data.x = x; bot.data.y = y;
+            bot.fromX = x; bot.fromY = y; bot.toX = x; bot.toY = y;
+            bot.el.style.left = `${x}px`;
+            bot.el.style.top = `${y}px`;
+            moved = true;
+        });
+        if (moved) saveState(this.state);
     }
 
     // Main Loop: one spawner tick rolls a slot and advances every
@@ -2909,6 +2942,7 @@ class Game {
         saveState(this.state);
         this.rehydrateShapes();
         this.rehydrateBots();
+        this.clampIntoView();
         this.slots.render();
         this.forge.render();
         this.trashUI.render();

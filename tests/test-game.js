@@ -445,6 +445,19 @@ const game=ctx.__game;
  game.slots.clearSlot(0);
  assert.ok(byId['dice-btn'].children[0]._classes.has('slot-icon-empty'),
    'clearing a slot updates the button to a dash');
+ // resize clamping pulls off-screen shapes and bots back into view
+ game.reset();
+ const off=game.spawnShape(2000,-50,'red',2,[],false);
+ const inView=game.spawnShape(100,100,'blue',2,[],false);
+ const ob2=game.addBot(1500,900);
+ game.clampIntoView();
+ assert.strictEqual(off.x,720,'off-screen shape clamped to right edge');
+ assert.strictEqual(off.y,0,'off-screen shape clamped to top edge');
+ assert.strictEqual(game.state.shapes.find(s=>s.id===off.id).x,720,
+   'clamped position saved');
+ assert.strictEqual(inView.x,100,'in-view shape untouched');
+ assert.strictEqual(ob2.data.x,720,'off-screen bot clamped to right edge');
+ assert.strictEqual(ob2.data.y,520,'off-screen bot clamped to bottom edge');
  game.reset();
 console.log('ALL TESTS PASSED');
 })().catch(e=>{console.error(e);process.exit(1);});
