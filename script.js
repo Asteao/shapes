@@ -1508,8 +1508,13 @@ class Game {
         if (this.totalShapes() >= MAX_SHAPES) return;
         const spawnSlot = this.slots.roll();
         if (spawnSlot) {
-            this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides,
-                hasAttr(spawnSlot, 'spawner') ? [] : [...spawnSlot.attributes]);
+            // A spawner shape produces copies of itself without the
+            // spawner attribute — so a spawner+mixable shape spawns
+            // mixable shapes. A stocked non-spawner pops out as-is.
+            const attrs = hasAttr(spawnSlot, 'spawner')
+                ? spawnSlot.attributes.filter(a => a !== 'spawner')
+                : [...spawnSlot.attributes];
+            this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides, attrs);
             // Consume spawn slot if not spawner
             if (!hasAttr(spawnSlot, 'spawner')) {
                 this.slots.clearSlot(spawnSlot.index);

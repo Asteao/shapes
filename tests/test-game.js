@@ -458,6 +458,18 @@ const game=ctx.__game;
  assert.strictEqual(inView.x,100,'in-view shape untouched');
  assert.strictEqual(ob2.data.x,720,'off-screen bot clamped to right edge');
  assert.strictEqual(ob2.data.y,520,'off-screen bot clamped to bottom edge');
+ // spawner+mixable slot spawns mixable shapes; plain spawner spawns plain
+ game.reset();
+ game.state.rngSlots=[0,1,2].map(()=>({color:'red',sides:2,attributes:['spawner','mixable']}));
+ game.spawnRoll();
+ assert.strictEqual(game.state.shapes.length,1,'spawner+mixable slot spawned');
+ assert.deepStrictEqual(game.state.shapes[0].attributes,['mixable'],
+   'spawned shape is mixable, not spawner');
+ game.reset();
+ game.state.rngSlots=[0,1,2].map(()=>({color:'red',sides:2,attributes:['spawner']}));
+ game.spawnRoll();
+ assert.deepStrictEqual(game.state.shapes[0].attributes,[],
+   'plain spawner slot spawns plain shape');
  game.reset();
 console.log('ALL TESTS PASSED');
 })().catch(e=>{console.error(e);process.exit(1);});

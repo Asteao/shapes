@@ -67,19 +67,42 @@ stalls); real play is slower.
   throughput and the occasional manual tidy. The journey to the
   next level is uninteresting even though the destination is good.
 
-## Level 5 — Mixable shapes and secondary colours (theoretical)
+## Level 5 — Mixable shapes and secondary colours
 
 - **Mixable:** merging eleven 11-sided shapes wraps to a mixable
   circle. Two mixable circles two steps apart on the colour wheel
   mix into a plain circle of the colour between them — the first
-  secondary colour.
+  secondary colour. The cheap route is 8-sided slots, not 9-sided
+  spawners (see times below): first mixable ~24 h cumulative,
+  first secondary circle ~43 h.
 - **The problem repeats, worse:** a secondary colour is a dead end
   until it has spawner shapes, and a secondary spawner hexagon
   needs 120 secondary circles — 240 mixable primaries — before it
-  exists. Realistically that wants 11-sided spawners, or
-  spawner+mixable shapes whose slots spawn mixable shapes
-  (currently a spawner+mixable shape in a slot spawns plain shapes,
-  so even that path doesn't exist yet).
+  exists. Mass-producing those directly is ~300 h after the fleet.
+  The way through is level 6.
+
+## Level 6 — Spawner+mixable shapes (the game breaks open)
+
+- A spawner slot produces copies of the slotted shape minus the
+  spawner attribute, so a **spawner+mixable shape spawns mixable
+  shapes** (shipped 2026-12-30 — consistent behaviour, and it gives
+  the endgame a destination).
+- The first one is deep: it comes from forging a mixable hexagon,
+  which embodies 120 mixable circles. Mass mixable production is
+  cheapest from 9-sided slots (~101 h to build three, then a
+  mixable every ~50 min), so the first spawner+mixable circle
+  lands ~200 h after the bot fleet, ~205 h cumulative.
+- Once slotted it spawns a mixable circle every 9 seconds on
+  average, so it bootstraps: second mixable hexagon in 18 min, a
+  secondary spawner hexagon's worth of mixables (240) in 36 min,
+  the whole rainbow forge (720) in under 2 h. Rainbow lands
+  ~210 h cumulative instead of ~700 h, and the optimal path skips
+  mass secondary production entirely.
+- It does not shorten the dull stretch (fleet 5 h, mixable 24 h,
+  secondary circle 43 h, then ~160 h to the mixable hexagon), but
+  it gives that stretch a destination with a spectacular payoff —
+  the first spawner+mixable shape as the moment the game breaks
+  open, like the first bot.
 
 ## The challenge to tackle next
 
@@ -116,8 +139,9 @@ levels before, roughly.
 | 10-sided spawner | +302 h | +907 h | — |
 | First mixable circle | see below | see below | ~24 h |
 | First secondary circle | see below | see below | ~43 h |
-| First secondary spawner hexagon | ~300 h after fleet | — | ~305 h |
-| Rainbow forge (all 6 edges) | ~695 h after fleet | — | ~700 h |
+| First spawner+mixable circle | ~200 h after fleet | — | ~205 h |
+| First secondary spawner hexagon | via level 6 bootstrap | — | ~206 h |
+| Rainbow forge (all 6 edges) | via level 6 bootstrap | — | ~210 h |
 
 Notes on the routes:
 
@@ -143,11 +167,13 @@ Notes on the routes:
 - **Secondary circle** needs a red and a yellow mixable: repeat
   the octagon route per colour, ~19 h each after the fleet, so
   ~43 h cumulative. A secondary colour you can actually use needs
-  its spawner hexagon: 120 secondary circles = 240 mixables. The
-  optimal slot level for mass mixable production is 9-sided
-  (build three 9-sided slots ~101 h, then a mixable every ~50
-  minutes, 198 h for 240), totalling ~300 h after the fleet.
-  Rainbow is ~695 h after the fleet on the same route.
+  its spawner hexagon: 120 secondary circles = 240 mixables.
+  Mass-producing those directly is ~300 h after the fleet (9-sided
+  slots, a mixable every ~50 min), and rainbow ~695 h — but since
+  2026-12-30 the route goes through level 6 instead: 120 mixables
+  for a mixable hexagon (~200 h after the fleet), forge it into a
+  spawner+mixable circle, and the bootstrap finishes the endgame
+  in hours.
 - **Simulated pipeline rates hold up with hourly tidying.**
   Martin's 6-bot balanced setup, simulated headlessly for 33.6
   game-hours with a tidy every hour (trash plain heptagons, pull
@@ -158,3 +184,4 @@ Notes on the routes:
   essentially 100% of theoretical, one merge short of a 9-sided
   spawner (7 octagons banked). Unattended, the balanced setup
   still deadlocks at the cap after ~5 h, as found 2026-12-29.
+

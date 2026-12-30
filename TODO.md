@@ -57,9 +57,11 @@ the idea and the thinking around it before it evaporates.
     is not the concern — unclogging by hand is part of the game.)
     Calculations/simulations 2026-12-30: mixable is actually
     reachable in ~24 h cumulative via 8-sided slots (not 9-sided),
-    and a first secondary circle ~43 h, but a usable secondary
-    spawner hexagon is ~300 h and the rainbow forge ~700 h. Full
-    level-by-level write-up and times table in PROGRESSION.md.
+    and a first secondary circle ~43 h. Spawner+mixable shapes now
+    spawn mixable shapes (2026-12-30), so the endgame bootstraps
+    from the first mixable hexagon (~205 h cumulative) and rainbow
+    lands ~210 h instead of ~700 h. Full level-by-level write-up
+    and times table in PROGRESSION.md.
 
 ## Decided / intentional
 
@@ -69,6 +71,10 @@ keep getting re-raised.
 - **Spawner shapes merging up is intended progression.** Two spawner
   circles merge into a spawner triangle; slotted, it permanently
   produces triangles, and so on up the shapes. That's the upgrade path.
+- **A spawner slot produces copies minus the spawner attribute.**
+  So a spawner+mixable shape spawns mixable shapes (2026-12-30).
+  The first one is deep (~205 h cumulative via a mixable hexagon)
+  but bootstraps the endgame; see PROGRESSION.md level 6.
 - **A non-spawner shape in a spawner slot being consumed is intended.**
   If a player experiments and stocks a plain shape, watching it get used
   up demonstrates that plain and spawner shapes aren't the same, and
