@@ -88,6 +88,41 @@ the idea and the thinking around it before it evaporates.
     that. If it happens, it would need to be diegetic (the forge
     asking? shapes being fed somewhere in-world) rather than a
     quest log.
+  - Diegetic version (2026-12-30): **a shape that eats.** It shows
+    its craving as a target icon in its middle, the same way a bot
+    shows what it fetches — consistent, wordless communication.
+    Feeding it the shapes it craves fills a gauge; when full it
+    spits out some high-value shapes.
+  - Why it could work where a quest log wouldn't: cravings vary,
+    so the player has to tweak their bot fleet to accommodate the
+    hungry shape — variance in the mid-game instead of one optimal
+    pipeline. The rewards could speed up the long dull stretch
+    after the bot fleet, and what it craves could gently guide the
+    player through the mid-sections (craving a shape you haven't
+    made yet is a hint, like the gaps in the bot radial menu).
+  - Open questions: where does it come from (a forge formula?
+    found?), how do cravings scale (sides/colours/attributes,
+    counts), what does the gauge spit out, can bots feed it
+    directly (destination: hungry shape), and does it ever get
+    full and stop?
+  - Origin idea (2026-12-30): it arrives unannounced while
+    building the bot fleet — the 3rd or 4th bot the player crafts
+    comes out looking different, a multi-coloured circle (or some
+    other shape entirely). That's the hungry shape. A discovery
+    moment in the existing vocabulary: same formula, different
+    result, no explanation.
+  - Output idea: not one refined shape but a **burst** — a huge
+    number of shapes spawning all at once, derived from what it
+    ate or a random set adding up to some large circle-equivalent,
+    like a sudden +100 spawner ticks, growing the board beyond
+    the 64 cap until the bots or player clean the mess back below
+    it. The core satisfaction of the game is organizing a mess
+    into a refined product; the hungry shape's output should feed
+    that quality — it makes the mess, you refine it.
+  - More open questions: does it count toward the 8-bot cap, can
+    there be more than one (every Nth bot?), does the burst scale
+    with what it ate, and what stops the board growing without
+    bound if bursts stack?
 
 - [ ] **A downgrade mechanic.** (2026-12-23)
   - Some way to turn a shape back into a lower-sided shape.
