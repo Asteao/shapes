@@ -1,0 +1,160 @@
+# Shapes progression
+
+How the game currently unfolds, level by level: what the player is
+doing, what unlocks, and where the loop stops being interesting.
+Written 2026-12-30, after bots shipped to main. Times are rough
+lower bounds from the spawn maths (perfect play, no board-cap
+stalls); real play is slower.
+
+## Level 1 — First hexagon (~18 minutes)
+
+- **Doing:** merging by hand. Two circles make a triangle, three
+  triangles a square, and so on up to the first plain hexagon
+  (120 circles' worth of merging in one shape).
+- **Feel:** working towards something visible. Every merge is a
+  small step up a ladder the player can see the top of.
+- **Unlocks at the hexagon:** two mechanics at once — the forge
+  wheel (spin a hexagon to convert it) and spawner shapes (the
+  converted circle, slotted, permanently produces circles).
+
+## Level 2 — Spawner hexagons (~2 hours)
+
+- **Doing:** the merging loop repeats, but it gets easier as it
+  goes. Spawner triangles produce triangles, spawner squares produce
+  squares; each slot upgrade pays for itself in about 18 minutes
+  and the board fills with bigger shapes faster and faster.
+- **The ramp:** forge interactions climb with production. Early on
+  forging is occasional; by the time spawner shapes are large, the
+  player is at the wheel constantly, converting every hexagon the
+  slots produce. The forge goes from a treat to a chore — but a
+  chore with a visible payoff: each primary spawner hexagon forged
+  fills in an edge of the wheel.
+- **Unlocks at three filled primary edges:** the wheel grows the
+  temporary formula slots, and feeding a plain hexagon of each
+  primary and spinning forges the first **bot** — the biggest
+  feature in the game so far.
+
+## Level 3 — The bot fleet
+
+- **Doing:** with spawner production behind them and a bot cleaning
+  up, the player can push through the constant forging and get back
+  to merging, or keep forging and let the bot sort the mess. The
+  obvious next move is more bots: the whole process re-gears around
+  producing spawner hexagons and pumping out bots until the cap of
+  8, or until the workflow feels finished.
+- **Feel:** designing a little factory. Programming bots, chaining
+  them (hexagons to the forge, circles to piles), and watching the
+  pipeline run is a new kind of play, not just faster merging.
+  Unclogging the board when piles of intermediates hit the shape
+  cap is part of the game here, not a failure state — the player
+  tidies, the pipeline restarts.
+- **This is as far as the designed progression currently goes.**
+
+## Level 4 — Nine-sided spawners (the current wall)
+
+- **The next logical step:** point the bot workflow at building a
+  pipeline that produces 9-sided spawner shapes, then retune it to
+  merge 9-sided shapes up towards a mixable.
+- **Why it's dull:** nothing new unlocks on the way. A 9-sided
+  spawner shape embodies 40,320 spawner circles of one colour, each
+  one starting as a plain hexagon through the forge. A balanced
+  6-bot setup (spawner hexagons in the slots, three bots feeding
+  the forge, three sorting circles) produces one spawner circle
+  per colour every 9 seconds — about **101 hours** of running to
+  a 9-sided spawner, or ~34 hours focused on a single colour.
+  Bots removed the forge-interaction friction, but the wait itself
+  is the wall now: no new decisions, no new mechanics, just
+  throughput and the occasional manual tidy. The journey to the
+  next level is uninteresting even though the destination is good.
+
+## Level 5 — Mixable shapes and secondary colours (theoretical)
+
+- **Mixable:** merging eleven 11-sided shapes wraps to a mixable
+  circle. Two mixable circles two steps apart on the colour wheel
+  mix into a plain circle of the colour between them — the first
+  secondary colour.
+- **The problem repeats, worse:** a secondary colour is a dead end
+  until it has spawner shapes, and a secondary spawner hexagon
+  needs 120 secondary circles — 240 mixable primaries — before it
+  exists. Realistically that wants 11-sided spawners, or
+  spawner+mixable shapes whose slots spawn mixable shapes
+  (currently a spawner+mixable shape in a slot spawns plain shapes,
+  so even that path doesn't exist yet).
+
+## The challenge to tackle next
+
+Levels 1–3 each end with an unlock that changes how the game is
+played, and the time between unlocks is filled with a loop that is
+itself getting faster or more interesting. Level 4 breaks the
+pattern: the gap between the bot fleet and the first 9-sided
+spawner (and on to mixable) is one long stretch of the same
+throughput with nothing new in it.
+
+So the next design problem is the stretch after bots: something
+that either shortens the road to 9-sided spawners and mixable
+shapes, or puts new decisions and unlocks along it, so the journey
+feels like levels 1–3 do. See the forge-wall item in TODO.md.
+
+## Times to each level (2026-12-30 calculations + simulations)
+
+Assumptions: spawner-hexagon slots and a bot pipeline (hexagon bots
+feeding the forge, circle bots sorting) produce one spawner circle
+per tick focused on one colour, or one per colour every 9 seconds
+balanced across the three primaries. A spawner shape with s sides
+embodies (s-1)! spawner circles. Cumulative times include the
+levels before, roughly.
+
+| Milestone | Focused | Balanced | Cumulative (best route) |
+|---|---|---|---|
+| First hexagon | — | — | ~18 min |
+| First spawner hexagon | ~2.6 h rush | ~2 h | ~2 h |
+| Three primary edges / first bot | — | ~3 h | ~3 h |
+| Bot fleet of 8 | — | +2.1 h (each extra bot ~18 min of production) | ~5 h |
+| 7-sided spawners | +0.6 h | +1.8 h (all colours) | ~6–7 h |
+| 8-sided spawners | +4.2 h | +12.6 h (all colours) | ~10–18 h |
+| 9-sided spawner | +33.6 h | +100.8 h | ~39 h focused |
+| 10-sided spawner | +302 h | +907 h | — |
+| First mixable circle | see below | see below | ~24 h |
+| First secondary circle | see below | see below | ~43 h |
+| First secondary spawner hexagon | ~300 h after fleet | — | ~305 h |
+| Rainbow forge (all 6 edges) | ~695 h after fleet | — | ~700 h |
+
+Notes on the routes:
+
+- **Each spawner level costs sides× the previous one.** From the
+  fleet, 7-sided is under an hour focused, 8-sided about 4 hours,
+  9-sided 34, 10-sided 302. The wall is not one step, it is the
+  multiplier.
+- **Mixable does not need 9-sided spawners.** The cheap route is
+  8-sided slots: build three red 8-sided spawner slots with the
+  focused pipeline (12.6 h), then let them spawn plain octagons
+  and merge those up (7,920 octagons, 6.6 h) into a mixable
+  circle. Building 9-sided slots first is slower (33.6 h build,
+  0.8 h save). Simulated: three red octagon slots with bots
+  fetching octagons/nonagons/decagons/hendecagons to piles formed
+  a mixable circle at ~6.6 h, board peaking at 37 shapes.
+- **But three colours in parallel clog structurally.** Saving for
+  mixable in all three primaries at once needs up to ~34
+  intermediates per colour (7 octagons + 8 nonagons + 9 decagons +
+  10 hendecagons), 102 total against a 64 cap. Simulated with
+  balanced octagon slots, the board hit the cap and stayed there
+  (91% of ticks), reaching only ~9% of a mixable per colour in
+  19.8 h. Mixable saving is a one-colour-at-a-time activity.
+- **Secondary circle** needs a red and a yellow mixable: repeat
+  the octagon route per colour, ~19 h each after the fleet, so
+  ~43 h cumulative. A secondary colour you can actually use needs
+  its spawner hexagon: 120 secondary circles = 240 mixables. The
+  optimal slot level for mass mixable production is 9-sided
+  (build three 9-sided slots ~101 h, then a mixable every ~50
+  minutes, 198 h for 240), totalling ~300 h after the fleet.
+  Rainbow is ~695 h after the fleet on the same route.
+- **Simulated pipeline rates hold up with hourly tidying.**
+  Martin's 6-bot balanced setup, simulated headlessly for 33.6
+  game-hours with a tidy every hour (trash plain heptagons, pull
+  intermediates together): ~12,800 embodied circles gained per
+  colour vs 13,440 theoretical (95%), cap reached only 2.2% of
+  ticks, 8-sided spawners in every colour by ~12.5 h. Focused
+  single-colour version: 40,329 embodied circles in 33.6 h,
+  essentially 100% of theoretical, one merge short of a 9-sided
+  spawner (7 octagons banked). Unattended, the balanced setup
+  still deadlocks at the cap after ~5 h, as found 2026-12-29.
