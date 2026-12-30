@@ -17,6 +17,38 @@ the idea and the thinking around it before it evaporates.
     function (the bot formula, below); the secondaries are still
     purely visual, and whatever completing all six does sits on top
     of that.
+  - Idea (2026-12-30): completing the rainbow allows creating a
+    **white shape** — all the colours of light mixed together make
+    white. That could open a whole other endgame with new colours
+    beyond the wheel: black, bronze, silver, gold. No solid idea
+    yet for how progression works past white, or how white is
+    created (all six edges as a formula? mixing mixables of every
+    colour?).
+
+- [ ] **More forge formulas.** (2026-12-30)
+  - The bot formula (three primary edges) is the only one. The
+    wheel could support a formula for any combination of colours.
+  - The obvious inverse: the three secondary edges (orange, green,
+    purple) as a formula. Upgrade idea: improve the spawner —
+    either tick faster, or add another slot to each column and
+    activate a whole column so multiple shapes spawn at once. With
+    bots in play, higher spawn volume helps progression further.
+  - Timing catch: secondary edges only fill at the very end
+    (secondary spawner hexagons arrive with the level 6 bootstrap,
+    ~205 h cumulative; see PROGRESSION.md), so a secondary formula
+    is an endgame reward, not a mid-game accelerator. A faster tick
+    scales everything (bots move in ticks too) and reads as New
+    Game+; an extra slot column only helps where the forge isn't
+    the bottleneck (one conversion per tick at best).
+  - If formulas should help the dull mid-game stretch instead, the
+    ingredients have to be primary edges: single edges, or pairs
+    (three pairs, so an upgrade could be bought three times).
+    Candidate upgrades: +bot cap, bot carry 2 ticks → 1, +board
+    cap, faster tick. A full formula tree could do both: pairs
+    early, bot in the middle, secondaries at the end.
+  - Needs a design idea first: which job formulas do next, and
+    what each combination costs (edges consumed? plain hexagons of
+    each colour fed, like the bot?).
 
 - [ ] **A downgrade mechanic.** (2026-12-23)
   - Some way to turn a shape back into a lower-sided shape.
