@@ -430,6 +430,21 @@ const game=ctx.__game;
  game.processOfflineSpawns();
  game.tick=realTick;
  assert.strictEqual(offlineTicks,1200,'offline processing capped at 1 hour of ticks');
+ // spawner button is a live miniature of the slots, dash for empty
+ game.state.rngSlots=[{color:'red',sides:6,attributes:['spawner']},null,
+   {color:'blue',sides:3,attributes:[]}];
+ game.slots.render();
+ const diceBtn=byId['dice-btn'];
+ assert.strictEqual(diceBtn.children.length,3,'button shows one icon per slot');
+ assert.ok(diceBtn.children[0]._classes.has('slot-icon')&&
+   diceBtn.children[0]._classes.has('spawner'),'first icon is the red spawner hexagon');
+ assert.ok(diceBtn.children[1]._classes.has('slot-icon-empty')&&
+   diceBtn.children[1].textContent==='–','empty slot shows a dash');
+ assert.ok(diceBtn.children[2]._classes.has('slot-icon')&&
+   !diceBtn.children[2]._classes.has('spawner'),'third icon is the plain blue triangle');
+ game.slots.clearSlot(0);
+ assert.ok(byId['dice-btn'].children[0]._classes.has('slot-icon-empty'),
+   'clearing a slot updates the button to a dash');
  game.reset();
 console.log('ALL TESTS PASSED');
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -507,13 +507,38 @@ class SpawnerSlots {
                 this.toggle();
             });
         }
+        this.renderButton();
+    }
+
+    // The button is a live miniature of the slots themselves: one
+    // small shape per slot, a dash for an empty one.
+    renderButton() {
+        if (!this.btn) return;
+        this.btn.innerHTML = '';
+        this.state.rngSlots.forEach(slot => {
+            if (!slot) {
+                const dash = document.createElement('span');
+                dash.classList.add('slot-icon-empty');
+                dash.textContent = '–';
+                this.btn.appendChild(dash);
+            } else {
+                this.btn.appendChild(createShapeElement(slot, 'slot-icon'));
+            }
+        });
     }
 
     roll() {
         const slots = this.state.rngSlots;
         const index = Math.floor(Math.random() * slots.length);
 
-        // Visual Feedback
+        // Visual Feedback: the rolled slot pulses in the button
+        // miniature, and in the panel too when it is open.
+        if (this.btn && this.btn.children[index]) {
+            const icon = this.btn.children[index];
+            icon.classList.remove('pulse-active');
+            void icon.offsetWidth;
+            icon.classList.add('pulse-active');
+        }
         if (this.overlay && !this.overlay.classList.contains('hidden')) {
             const slotElements = this.overlay.querySelectorAll('.rng-slot');
             if (slotElements[index]) {
@@ -566,6 +591,7 @@ class SpawnerSlots {
     }
 
     render() {
+        this.renderButton();
         if (!this.overlay) return;
         this.overlay.innerHTML = '';
         const slots = this.state.rngSlots;
