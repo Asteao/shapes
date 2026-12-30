@@ -1459,8 +1459,9 @@ class Game {
 
     // Pull anything off-screen back into view: after a window
     // resize, and on load/import when a save came from a bigger
-    // screen. Shapes and bots keep their relative layout; only
-    // the ones outside the visible area move, to the nearest edge.
+    // screen. Shapes, bots and bot destinations keep their
+    // relative layout; only what is outside the visible area
+    // moves, to the nearest edge.
     clampIntoView() {
         const maxX = Math.max(0, window.innerWidth - SHAPE_SIZE);
         const maxY = Math.max(0, window.innerHeight - SHAPE_SIZE);
@@ -1476,6 +1477,25 @@ class Game {
             moved = true;
         });
         this.bots.forEach(bot => {
+            // A board destination that fell off-screen (window shrank
+            // or rotated) clamps to the nearest edge too, or the bot
+            // would carry its next shape straight back out of view.
+            // Forge destinations follow the wheel and need nothing.
+            // On load/import this never bites: rehydrateBots has
+            // already reset off-screen programs to idle, as designed.
+            const program = bot.data.program;
+            if (program && program.destType !== 'forge') {
+                const dx = clamp(program.destX - SHAPE_HALF, maxX) + SHAPE_HALF;
+                const dy = clamp(program.destY - SHAPE_HALF, maxY) + SHAPE_HALF;
+                if (dx !== program.destX || dy !== program.destY) {
+                    program.destX = dx;
+                    program.destY = dy;
+                    // Re-plan next tick so a bot mid-carry heads for
+                    // the clamped destination, not the old one.
+                    if (bot.phase !== 'idle') bot.interrupted = true;
+                    moved = true;
+                }
+            }
             if (bot.data.id === this.state.botInForge) return;
             const x = clamp(bot.data.x, maxX), y = clamp(bot.data.y, maxY);
             if (x === bot.data.x && y === bot.data.y) return;

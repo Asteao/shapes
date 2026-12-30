@@ -458,6 +458,12 @@ const game=ctx.__game;
  assert.strictEqual(inView.x,100,'in-view shape untouched');
  assert.strictEqual(ob2.data.x,720,'off-screen bot clamped to right edge');
  assert.strictEqual(ob2.data.y,520,'off-screen bot clamped to bottom edge');
+ // a bot destination off-screen after a resize clamps to the edge too,
+ // so the bot does not carry shapes back out of view
+ game.setBotProgram(ob2,{color:'red',sides:2,attributes:[],destX:2000,destY:-50});
+ game.clampIntoView();
+ assert.strictEqual(ob2.data.program.destX,760,'destination clamped to right edge');
+ assert.strictEqual(ob2.data.program.destY,40,'destination clamped to top edge');
  // spawner+mixable slot spawns mixable shapes; plain spawner spawns plain
  game.reset();
  game.state.rngSlots=[0,1,2].map(()=>({color:'red',sides:2,attributes:['spawner','mixable']}));
