@@ -14,6 +14,9 @@ const COLOR_HEX = {
 };
 
 const SHAPE_SIZE = 80;
+const BOT_LIMIT = 8;
+const BOT_FORMULA_COLORS = PRIMARY_COLORS; // the bot formula: the three primaries
+const OFFLINE_TICK_LIMIT = 1200; // 1 hour of 3s ticks
 const SHAPE_HALF = SHAPE_SIZE / 2;
 
 function hasAttr(data, attr) {
@@ -71,6 +74,20 @@ class GameState {
         this.hexSlot = null;
         this.trashSlot = null;
         this.forgeEdges = []; // colours whose forge edge is filled in
+        this.formulaFed = []; // plain hexagons fed into the formula slot
+        this.botInForge = null; // id of a freshly forged bot sitting in the wheel centre
+        this.bots = []; // {id, x, y, program: {color, sides, attributes, destX, destY, destType?} | null}
+        // What the player has experienced, for the bot radial menu:
+        // undiscovered colours/sides/attributes leave gaps in the rings.
+        this.seen = { colors: [...PRIMARY_COLORS], sides: [2], attributes: ['spawner'] };
+    }
+
+    recordSeen(shapeData) {
+        if (!this.seen.colors.includes(shapeData.color)) this.seen.colors.push(shapeData.color);
+        if (!this.seen.sides.includes(shapeData.sides)) this.seen.sides.push(shapeData.sides);
+        (shapeData.attributes || []).forEach(a => {
+            if (!this.seen.attributes.includes(a)) this.seen.attributes.push(a);
+        });
     }
 
     getDefaultSlots() {
@@ -82,6 +99,7 @@ class GameState {
     }
 
     recordSpawn(shapeData) {
+        this.recordSeen(shapeData);
         const { color, sides } = shapeData;
         if (!this.stats[color]) this.stats[color] = {};
         this.stats[color][sides] = (this.stats[color][sides] || 0) + 1;
@@ -95,6 +113,10 @@ class GameState {
         this.hexSlot = null;
         this.trashSlot = null;
         this.forgeEdges = [];
+        this.formulaFed = [];
+        this.bots = [];
+        this.botInForge = null;
+        this.seen = { colors: [...PRIMARY_COLORS], sides: [2], attributes: ['spawner'] };
     }
 
     toJSON() {
@@ -105,7 +127,11 @@ class GameState {
             rngSlots: this.rngSlots,
             hexSlot: this.hexSlot,
             trashSlot: this.trashSlot,
-            forgeEdges: this.forgeEdges
+            forgeEdges: this.forgeEdges,
+            formulaFed: this.formulaFed,
+            bots: this.bots,
+            botInForge: this.botInForge,
+            seen: this.seen
         };
     }
 
@@ -120,6 +146,29 @@ class GameState {
         state.forgeEdges = Array.isArray(data.forgeEdges)
             ? [...new Set(data.forgeEdges.filter(c => COLOR_WHEEL.includes(c)))]
             : [];
+        state.formulaFed = Array.isArray(data.formulaFed)
+            ? [...new Set(data.formulaFed.filter(c => BOT_FORMULA_COLORS.includes(c)))]
+            : [];
+        state.bots = Array.isArray(data.bots) ? data.bots.slice(0, BOT_LIMIT) : [];
+        state.botInForge = state.bots.some(b => b.id === data.botInForge)
+            ? data.botInForge : null;
+        if (data.seen && typeof data.seen === 'object') {
+            const seen = data.seen;
+            state.seen = {
+                colors: Array.isArray(seen.colors)
+                    ? seen.colors.filter(c => COLOR_WHEEL.includes(c)) : [...PRIMARY_COLORS],
+                sides: Array.isArray(seen.sides)
+                    ? seen.sides.filter(n => Number.isInteger(n) && n >= 2 && n <= 12) : [2],
+                attributes: Array.isArray(seen.attributes)
+                    ? seen.attributes.filter(a => typeof a === 'string') : ['spawner']
+            };
+        }
+        // Anything already in the save has been experienced, even if
+        // it predates the seen record.
+        state.shapes.forEach(d => state.recordSeen(d));
+        state.rngSlots.forEach(d => { if (d) state.recordSeen(d); });
+        if (state.hexSlot) state.recordSeen(state.hexSlot);
+        state.forgeEdges.forEach(c => state.recordSeen({ color: c, sides: 6, attributes: ['spawner'] }));
         return state;
     }
 }
@@ -237,6 +286,30 @@ function parseImportedState(text) {
         !forgeEdges.every(c => COLOR_WHEEL.includes(c))) {
         throw new Error('That save has damaged forge upgrades.');
     }
+    const formulaFed = data.formulaFed ?? [];
+    if (!Array.isArray(formulaFed) ||
+        !formulaFed.every(c => BOT_FORMULA_COLORS.includes(c))) {
+        throw new Error('That save has a damaged formula slot.');
+    }
+    const rawBots = data.bots ?? [];
+    if (!Array.isArray(rawBots) || rawBots.length > BOT_LIMIT) {
+        throw new Error('That save has damaged bots.');
+    }
+    const bots = rawBots.map(d => {
+        if (!d || typeof d !== 'object' || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return null;
+        let program = null;
+        if (d.program != null) {
+            const shape = validateShapeData(d.program, false);
+            if (!shape || !Number.isFinite(d.program.destX) || !Number.isFinite(d.program.destY)) return null;
+            program = { ...shape, destX: d.program.destX, destY: d.program.destY };
+            if (d.program.destType === 'forge') program.destType = 'forge';
+        }
+        return {
+            id: (typeof d.id === 'string' && d.id) ? d.id : Math.random().toString(36).substr(2, 9),
+            x: d.x, y: d.y, program
+        };
+    });
+    if (bots.some(d => !d)) throw new Error('That save has a bot this version does not understand.');
     const state = GameState.fromJSON({
         shapes,
         stats: JSON.parse(JSON.stringify(stats)),
@@ -246,7 +319,11 @@ function parseImportedState(text) {
         rngSlots: slots,
         hexSlot,
         trashSlot,
-        forgeEdges
+        forgeEdges,
+        formulaFed,
+        bots,
+        botInForge: data.botInForge,
+        seen: data.seen
     });
     return state;
 }
@@ -382,6 +459,7 @@ class ShapeCounter {
             this.overlay.classList.remove('hidden');
         } else {
             this.overlay.classList.add('hidden');
+            if (this.onRender) this.onRender();
         }
     }
 
@@ -556,14 +634,16 @@ function forgeWheelGripSVG() {
 }
 
 class ForgeUI {
-    constructor(state, onShapeDown, onEject, onCountChange) {
+    constructor(state, onShapeDown, onEject, onCountChange, onForgeBot) {
         this.state = state;
         this.onShapeDown = onShapeDown;
         this.onEject = onEject;
         this.onCountChange = onCountChange;
+        this.onForgeBot = onForgeBot;
         this.btn = document.getElementById('hexagon-btn');
         this.overlay = document.getElementById('spawner-overlay');
         this.converting = false;
+        this.closeAfterAutoSpin = false; // bot delivery opened the panel itself
         // The forge overlay is a wheel: dragging its rim spins it, and
         // a full 360-degree turn converts the shape inside. Flinging
         // the wheel ejects the converted shape onto the board.
@@ -584,6 +664,9 @@ class ForgeUI {
         if (this.btn && this.overlay) {
             this.btn.addEventListener('click', (e) => {
                 e.stopPropagation();
+                // While picking a bot destination, tapping the forge
+                // selects it instead of toggling/converting.
+                if (this.onPickDestination && this.onPickDestination()) return;
                 this.onButtonPress();
             });
         }
@@ -597,16 +680,69 @@ class ForgeUI {
         return !this.converting && this.state.hexSlot && this.state.hexSlot.sides === 6;
     }
 
+    // The bot formula: with all three primary edges filled, each
+    // highlighted edge projects two dotted lines straight out from
+    // its corners to the wheel's edge, drawing half of a temporary
+    // slot hanging over the edge — one slot per primary colour.
+    // Feed each slot a plain hexagon of its colour, then spin to
+    // forge a bot (edges consumed). At the bot cap no slots appear.
+    get formulaActive() {
+        return this.state.bots.length < BOT_LIMIT &&
+            BOT_FORMULA_COLORS.every(c => this.state.forgeEdges.includes(c));
+    }
+
+    get formulaReady() {
+        return this.formulaActive &&
+            BOT_FORMULA_COLORS.every(c => this.state.formulaFed.includes(c));
+    }
+
+    // The colour of the formula slot at a point, or null. The slots
+    // spin with the wheel, so the point is un-rotated into the
+    // wheel's frame before checking the slot rectangles.
+    formulaDropAt(x, y) {
+        if (!this.formulaActive || !this.formulaSlotRects) return null;
+        if (!this.overlay || this.overlay.classList.contains('hidden')) return null;
+        const rect = this.overlay.getBoundingClientRect();
+        const scale = 216 / rect.width;
+        let lx = (x - rect.left) * scale - 108;
+        let ly = (y - rect.top) * scale - 108;
+        const a = -this.wheelAngle * Math.PI / 180;
+        const rx = lx * Math.cos(a) - ly * Math.sin(a) + 108;
+        const ry = lx * Math.sin(a) + ly * Math.cos(a) + 108;
+        for (const color of BOT_FORMULA_COLORS) {
+            const s = this.formulaSlotRects[color];
+            if (rx >= s.x && rx <= s.x + 80 && ry >= s.y && ry <= s.y + 80) return color;
+        }
+        return null;
+    }
+
+    // Returns true if the shape was accepted into that colour's slot.
+    feedFormula(shape, slotColor) {
+        if (!this.formulaActive) return false;
+        if (shape.sides !== 6 || (shape.attributes && shape.attributes.length)) return false;
+        if (!BOT_FORMULA_COLORS.includes(shape.color)) return false;
+        if (slotColor && shape.color !== slotColor) return false;
+        if (this.state.formulaFed.includes(shape.color)) return false;
+        this.state.formulaFed.push(shape.color);
+        saveState(this.state);
+        this.render();
+        return true;
+    }
+
     updatePulse() {
-        if (this.btn) this.btn.classList.toggle('pulsing', !!this.awaitingConversion);
+        if (this.btn) this.btn.classList.toggle('pulsing',
+            !!this.awaitingConversion || this.formulaReady);
     }
 
     onButtonPress() {
-        if (this.awaitingConversion) {
+        // The player is taking over the panel; don't auto-close it
+        // out from under them when a bot's spin finishes.
+        this.closeAfterAutoSpin = false;
+        if (this.awaitingConversion || this.formulaReady) {
             // Open the panel so the conversion animation is visible,
             // and leave it open afterwards.
-            this.render();
             this.overlay.classList.remove('hidden');
+            this.render();
             this.animateConversion();
         } else {
             this.toggle();
@@ -615,10 +751,11 @@ class ForgeUI {
 
     toggle() {
         if (this.overlay.classList.contains('hidden')) {
-            this.render();
             this.overlay.classList.remove('hidden');
+            this.render();
         } else {
             this.overlay.classList.add('hidden');
+            if (this.onRender) this.onRender();
         }
     }
 
@@ -641,7 +778,8 @@ class ForgeUI {
         }
         if (!this.overlay) return;
         this.overlay.innerHTML = '';
-        this.overlay.classList.toggle('wheel-armed', !!this.state.hexSlot);
+        this.overlay.classList.toggle('wheel-armed',
+            !!this.state.hexSlot || this.formulaReady);
         if (this.spinSlot !== this.state.hexSlot) {
             this.spinSlot = this.state.hexSlot;
             this.spinAccum = 0;
@@ -663,6 +801,9 @@ class ForgeUI {
         // shape sitting in the forge renders on top of the outline.
         const wrap = document.createElement('div');
         wrap.classList.add('forge-slot-wrap');
+        // A freshly forged bot sits in the centre slot, hiding the
+        // hex outline until the player moves it off.
+        if (this.state.botInForge) wrap.style.display = 'none';
         const outline = document.createElement('div');
         outline.classList.add('forge-outline');
         outline.innerHTML = forgeEdgesSVG(this.state.forgeEdges, {
@@ -674,6 +815,81 @@ class ForgeUI {
         this.outlineEl = outline;
         this.wrapEl = wrap;
         this.overlay.appendChild(wrap);
+
+        this.formulaSlotEls = null;
+        this.formulaSlotRects = null;
+        this.formulaLayer = null;
+        if (this.formulaActive) {
+            // The temporary slots live in a layer that spins with
+            // the wheel, staying glued to the edges they project from.
+            const layer = document.createElement('div');
+            layer.classList.add('formula-layer');
+            this.overlay.appendChild(layer);
+            this.formulaLayer = layer;
+            // Each primary edge projects two dotted lines from its
+            // corners straight out to the wheel's edge; with the
+            // highlighted edge they draw half of a temporary slot
+            // hanging over the edge, one slot per hexagon.
+            const C = 108; // overlay centre; wheel radius is 84
+            const hexPt = ([hx, hy]) => [C + (hx - 50) * 0.8, C + (hy - 50) * 0.8];
+            const out = ([x, y], radius) => {
+                const d = Math.hypot(x - C, y - C);
+                return [C + (x - C) / d * radius, C + (y - C) / d * radius];
+            };
+            const fmt = ([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`;
+            let svg = '';
+            this.formulaSlotEls = {};
+            this.formulaSlotRects = {};
+            BOT_FORMULA_COLORS.forEach(color => {
+                const edge = COLOR_WHEEL.indexOf(color);
+                const a = hexPt(FORGE_HEX_POINTS[edge]);
+                const b = hexPt(FORGE_HEX_POINTS[(edge + 1) % 6]);
+                const fed = this.state.formulaFed.includes(color);
+                const hex = COLOR_HEX[color];
+                // The slot hexagon sits right up against the
+                // highlighted edge: its inner edge coincides with it,
+                // so the hexagon is partly on the wheel and partly
+                // hanging over the edge. Centre is two apothems out.
+                const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+                const slotCentre = out(mid, 69.3);
+                const slotPts = FORGE_HEX_POINTS.map(([hx, hy]) =>
+                    [slotCentre[0] + (hx - 50) * 0.8, slotCentre[1] + (hy - 50) * 0.8]);
+                svg += `<polygon points="${slotPts.map(fmt).join(' ')}" ` +
+                    `fill="${hex}" fill-opacity="${fed ? 0.45 : 0.10}" ` +
+                    `stroke="${hex}" stroke-width="${fed ? 4 : 2}" ` +
+                    `stroke-opacity="${fed ? 1 : 0.55}" stroke-linejoin="round"` +
+                    (fed ? ` style="filter: drop-shadow(0 0 4px ${hex})"` : '') + `/>`;
+                // Dotted lines from the edge's corners straight out,
+                // stopping right at the wheel's edge.
+                [a, b].forEach(corner => {
+                    const end = out(corner, 84);
+                    svg += `<line x1="${corner[0].toFixed(1)}" y1="${corner[1].toFixed(1)}" ` +
+                        `x2="${end[0].toFixed(1)}" y2="${end[1].toFixed(1)}" ` +
+                        `stroke="${hex}" stroke-width="1.5" stroke-dasharray="3 4" opacity="0.8"/>`;
+                });
+                // Invisible drop target over the slot hexagon.
+                const slot = document.createElement('div');
+                slot.classList.add('formula-slot');
+                if (fed) slot.classList.add('fed');
+                slot.dataset.color = color;
+                if (fed) {
+                    slot.addEventListener('pointerdown', (e) => {
+                        e.stopPropagation();
+                        if (this.onFormulaShapeDown) this.onFormulaShapeDown(color, e);
+                    });
+                }
+                slot.style.left = `${slotCentre[0] - 40}px`;
+                slot.style.top = `${slotCentre[1] - 40}px`;
+                layer.appendChild(slot);
+                this.formulaSlotEls[color] = slot;
+                this.formulaSlotRects[color] =
+                    { x: slotCentre[0] - 40, y: slotCentre[1] - 40 };
+            });
+            const lines = document.createElement('div');
+            lines.classList.add('formula-lines');
+            lines.innerHTML = `<svg viewBox="0 0 216 216" aria-hidden="true">${svg}</svg>`;
+            layer.appendChild(lines);
+        }
 
         if (this.state.hexSlot) {
             const shapeDiv = createShapeElement(this.state.hexSlot, 'preview-shape');
@@ -689,6 +905,7 @@ class ForgeUI {
             this.shapeInner = null;
         }
         this.applyWheel();
+        if (this.onRender) this.onRender();
     }
 
     wheelCentre() {
@@ -725,6 +942,9 @@ class ForgeUI {
             this.wrapEl.style.transform =
                 `translate(-50%, -50%) rotate(${this.wheelAngle}deg)`;
         }
+        if (this.formulaLayer) {
+            this.formulaLayer.style.transform = `rotate(${this.wheelAngle}deg)`;
+        }
         if (this.shapeDiv && this.state.hexSlot) {
             if (this.awaitingConversion && this.shapeInner) {
                 const progress = Math.min(1, Math.abs(this.spinAccum) / 360);
@@ -760,7 +980,11 @@ class ForgeUI {
     }
 
     onWheelDown(e) {
-        if (!this.state.hexSlot || this.converting || this.wheelDrag) return;
+        if (this.onPickDestination && this.onPickDestination()) {
+            e.stopPropagation();
+            return;
+        }
+        if ((!this.state.hexSlot && !this.formulaReady) || this.converting || this.wheelDrag) return;
         e.stopPropagation();
         if (this.overlay.setPointerCapture) {
             try { this.overlay.setPointerCapture(e.pointerId); } catch (err) { /* not critical */ }
@@ -819,7 +1043,7 @@ class ForgeUI {
             this.omega *= Math.exp(-0.55 * dt);
             this.applyWheel();
             if (this.checkSpin()) { this.freeSpinning = false; return; }
-            if (Math.abs(this.omega) < 0.3 || !this.state.hexSlot) {
+            if (Math.abs(this.omega) < 0.3 || (!this.state.hexSlot && !this.formulaReady)) {
                 this.freeSpinning = false;
                 return;
             }
@@ -832,10 +1056,13 @@ class ForgeUI {
 
     // Returns true when the spin resolved (converted and/or ejected).
     checkSpin() {
-        if (!this.state.hexSlot || Math.abs(this.spinAccum) < 360) return false;
+        if (Math.abs(this.spinAccum) < 360) return false;
+        if (!this.state.hexSlot && !this.formulaReady) return false;
         const flung = Math.abs(this.omega) > 3.5;
         this.spinAccum = 0;
-        if (this.awaitingConversion) {
+        if (this.formulaReady && !this.awaitingConversion) {
+            this.forgeBot();
+        } else if (this.awaitingConversion) {
             this.convertNow(flung);
         } else if (flung) {
             // Already a spawner circle: a flung full turn just launches it.
@@ -844,7 +1071,7 @@ class ForgeUI {
         return true;
     }
 
-    eject() {
+    eject(instant = false) {
         const slot = this.state.hexSlot;
         if (!slot || !this.onEject) return;
         const centre = this.wheelCentre();
@@ -856,11 +1083,23 @@ class ForgeUI {
         const vy = Math.cos(this.contactAngle) * speed * sign;
         this.state.hexSlot = null;
         this.spinSlot = null;
-        this.onEject(slot, vx, vy, centre.x, centre.y);
+        this.onEject(slot, vx, vy, centre.x, centre.y, instant);
         this.render();
     }
 
-    convertNow(flung) {
+    forgeBot() {
+        if (!this.formulaReady) return;
+        // The three primary edges and the fed hexagons are the price.
+        this.state.forgeEdges = this.state.forgeEdges
+            .filter(c => !BOT_FORMULA_COLORS.includes(c));
+        this.state.formulaFed = [];
+        saveState(this.state);
+        const centre = this.wheelCentre();
+        if (this.onForgeBot) this.onForgeBot(centre.x, centre.y);
+        this.render();
+    }
+
+    convertNow(flung, instant = false) {
         const slot = this.state.hexSlot;
         if (!slot) return;
         const isUpgrade = hasAttr(slot, 'spawner') &&
@@ -883,30 +1122,32 @@ class ForgeUI {
         if (!hasAttr(slot, 'spawner')) slot.attributes.push('spawner');
         saveState(this.state);
         if (flung) {
-            this.eject();
+            this.eject(instant);
         } else {
             this.spinSlot = slot;
             this.render();
         }
     }
 
-    animateConversion() {
+    animateConversion(launch = false) {
         const slot = this.state.hexSlot;
-        if (!slot || this.converting) return;
+        if ((!slot && !this.formulaReady) || this.converting) return;
         // The corner button is the desktop-friendly path: it spins the
         // wheel one quick turn and converts, leaving the shape seated.
+        // A bot delivery spins the same way, then launches the circle.
         this.converting = true;
         this.updatePulse();
         const startAngle = this.wheelAngle;
         const startAccum = this.spinAccum;
+        const sign = launch ? (Math.sign(this.omega) || 1) : 1;
         const duration = 450;
         const start = Date.now();
         const step = () => {
             const p = Math.min(1, (Date.now() - start) / duration);
             const eased = 1 - Math.pow(1 - p, 3);
-            this.wheelAngle = startAngle + 360 * eased;
+            this.wheelAngle = startAngle + sign * 360 * eased;
             this.spinAccum = startAccum + (360 - Math.abs(startAccum)) * eased *
-                (startAccum < 0 ? -1 : 1);
+                (startAccum < 0 ? -1 : sign);
             this.applyWheel();
             if (p < 1) {
                 if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
@@ -915,11 +1156,49 @@ class ForgeUI {
             }
             this.converting = false;
             this.spinAccum = 0;
-            if (this.state.hexSlot === slot) this.convertNow(false);
+            if (this.formulaReady && !slot) this.forgeBot();
+            else if (this.state.hexSlot === slot) this.convertNow(launch);
             this.render();
+            if (this.closeAfterAutoSpin) {
+                // A bot delivery opened the panel just to show the
+                // spin; put it back how the player left it.
+                this.closeAfterAutoSpin = false;
+                this.overlay.classList.add('hidden');
+                if (this.onRender) this.onRender();
+            }
         };
         if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
         else setTimeout(step, 16);
+    }
+
+    // A bot delivered a hexagon: spin the wheel a full turn on its
+    // own and fling the converted circle out in a random direction
+    // at a random speed. (A spawner hexagon still absorbs into its
+    // edge instead, as with a manual spin.) Offline ticks resolve
+    // instantly so the simulation stays in step.
+    autoSpinLaunch(instant = false) {
+        if (!this.awaitingConversion || this.converting) return false;
+        const sign = Math.random() < 0.5 ? -1 : 1;
+        const speed = 500 + Math.random() * 600;
+        const launchAngle = Math.random() * 2 * Math.PI;
+        if (!instant && this.overlay) {
+            // Open to show the spin; if it wasn't open already, it
+            // closes again once the forging is done.
+            this.closeAfterAutoSpin = this.overlay.classList.contains('hidden');
+            this.overlay.classList.remove('hidden');
+            this.render();
+        }
+        this.omega = sign * speed / 125;
+        // eject() launches tangentially from the contact point;
+        // choose the contact point that gives the random direction.
+        this.contactAngle = launchAngle - sign * Math.PI / 2;
+        if (instant) {
+            this.spinAccum = 0;
+            this.convertNow(true, true);
+        } else {
+            this.animateConversion(true);
+        }
+        return true;
     }
 }
 
@@ -1018,6 +1297,51 @@ class TrashUI {
     }
 }
 
+// --- Bot shapes ---
+// A tri-coloured triangle outline (the three primary forge edges,
+// collapsed together) that fetches shapes matching its program and
+// carries them to a destination point. Movement is deterministic in
+// spawner ticks regardless of distance: 1 tick to reach a shape,
+// 2 ticks to carry it to the destination. That makes the offline
+// simulation the same state machine stepped without rendering.
+function botOutlineSVG() {
+    // Triangle vertices, optically centred: bounding-box centring
+    // (12.5/87.5) leaves the centroid low and the triangle reads as
+    // sitting too low, so shift up halfway to centroid centring.
+    const pts = [[50, 6.25], [93.3, 81.25], [6.7, 81.25]];
+    const lines = BOT_FORMULA_COLORS.map((color, i) => {
+        const [x1, y1] = pts[i];
+        const [x2, y2] = pts[(i + 1) % 3];
+        return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ` +
+            `stroke="${COLOR_HEX[color]}" stroke-width="5" stroke-linecap="round" ` +
+            `style="filter: drop-shadow(0 0 4px ${COLOR_HEX[color]})"/>`;
+    }).join('');
+    return `<svg viewBox="0 0 100 100" aria-hidden="true">` +
+        `<polygon points="50,6.25 93.3,81.25 6.7,81.25" ` +
+        `fill="rgba(255,255,255,0.05)" stroke="none"/>${lines}</svg>`;
+}
+
+function createBotElement(botData) {
+    const el = document.createElement('div');
+    el.classList.add('bot-shape');
+    el.dataset.botId = botData.id;
+    el.innerHTML = botOutlineSVG();
+    if (botData.program) {
+        const icon = createShapeElement(botData.program, 'bot-target-icon');
+        el.appendChild(icon);
+    }
+    el.style.left = `${botData.x}px`;
+    el.style.top = `${botData.y}px`;
+    return el;
+}
+
+function programMatches(program, shapeData) {
+    return program.color === shapeData.color &&
+        program.sides === shapeData.sides &&
+        JSON.stringify([...program.attributes].sort()) ===
+            JSON.stringify([...(shapeData.attributes || [])].sort());
+}
+
 class Game {
     constructor() {
         // Load saved state
@@ -1027,6 +1351,11 @@ class Game {
             : new GameState();
 
         this.runtimeShapes = new Map(); // id -> Shape
+        this.bots = new Map(); // id -> bot runtime {data, el, phase, ...}
+        this.botAnimRunning = false;
+        this.programmingBot = null; // bot whose radial menu is open (paused)
+        this.destinationPick = null;
+        this.draggedBot = null; // {botId, program} awaiting a destination tap
         this.draggedShape = null;
         this.dragPointerId = null;
         this.dragOffset = { x: 0, y: 0 };
@@ -1038,13 +1367,26 @@ class Game {
 
         this.counter = new ShapeCounter(this.state);
         this.forge = new ForgeUI(this.state, (e) => this.onSpawnerShapeDown(e),
-            (slot, vx, vy, cx, cy) => this.ejectFromForge(slot, vx, vy, cx, cy),
-            () => this.refreshCounter());
+            (slot, vx, vy, cx, cy, instant) => this.ejectFromForge(slot, vx, vy, cx, cy, instant),
+            () => this.refreshCounter(),
+            (cx, cy) => {
+                const bot = this.addBot(cx - SHAPE_HALF, cy - SHAPE_HALF);
+                if (bot) {
+                    this.state.botInForge = bot.data.id;
+                    saveState(this.state);
+                    this.syncForgeBot();
+                }
+            });
+        this.forge.onFormulaShapeDown = (color, e) => this.onFormulaShapeDown(color, e);
+        this.forge.onPickDestination = () => this.pickForgeDestination();
+        this.forge.onRender = () => this.syncForgeBot();
         this.trashUI = new TrashUI(this.state, (e) => this.onTrashShapeDown(e));
 
 
         // Rehydrate Shapes
         this.rehydrateShapes();
+        this.rehydrateBots();
+        this.syncForgeBot();
 
         this.refreshCounter();
 
@@ -1087,31 +1429,33 @@ class Game {
         });
     }
 
-    // Main Loop
+    // Main Loop: one spawner tick rolls a slot and advances every
+    // bot one step. Offline progress steps this same tick.
     startSpawnLoop() {
         if (this.spawnInterval) clearInterval(this.spawnInterval);
         this.spawnInterval = setInterval(() => {
-            this.processOfflineSpawns();
-            // Update last active time to state
+            this.tick(false);
             this.state.lastActiveTime = Date.now();
-
-            // Only spawn if we haven't reached limit
-            if (this.totalShapes() >= MAX_SHAPES) {
-                saveState(this.state);
-                return;
-            }
-
-            const spawnSlot = this.slots.roll();
-            if (spawnSlot) {
-                this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides,
-                    hasAttr(spawnSlot, 'spawner') ? [] : [...spawnSlot.attributes]);
-                // Consume spawn slot if not spawner
-                if (!hasAttr(spawnSlot, 'spawner')) {
-                    this.slots.clearSlot(spawnSlot.index);
-                }
-            }
             saveState(this.state);
         }, SPAWN_INTERVAL);
+    }
+
+    tick(instant) {
+        this.spawnRoll();
+        this.botTick(instant);
+    }
+
+    spawnRoll() {
+        if (this.totalShapes() >= MAX_SHAPES) return;
+        const spawnSlot = this.slots.roll();
+        if (spawnSlot) {
+            this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides,
+                hasAttr(spawnSlot, 'spawner') ? [] : [...spawnSlot.attributes]);
+            // Consume spawn slot if not spawner
+            if (!hasAttr(spawnSlot, 'spawner')) {
+                this.slots.clearSlot(spawnSlot.index);
+            }
+        }
     }
 
     spawnShape(x, y, color, sides = 2, attributes = [], checkMerge = true) {
@@ -1144,32 +1488,648 @@ class Game {
         return shape;
     }
 
+    // --- Bots ---
+
+    rehydrateBots() {
+        this.bots.forEach(bot => bot.el.remove());
+        this.bots.clear();
+        this.state.bots.forEach(data => {
+            // A destination off this screen resets the program; the
+            // bot itself stays, idle.
+            if (data.program && data.program.destType !== 'forge' &&
+                (data.program.destX < 0 || data.program.destX > window.innerWidth ||
+                 data.program.destY < 0 || data.program.destY > window.innerHeight)) {
+                data.program = null;
+            }
+            const el = createBotElement(data);
+            CONTAINER.appendChild(el);
+            this.bots.set(data.id, {
+                data, el, phase: 'idle', ticksLeft: 0,
+                targetId: null, carryingId: null, interrupted: false,
+                fromX: data.x, fromY: data.y, toX: data.x, toY: data.y,
+                animStart: 0, animDuration: 0
+            });
+        });
+    }
+
+    addBot(x, y) {
+        if (this.state.bots.length >= BOT_LIMIT) return null;
+        const data = {
+            id: Math.random().toString(36).substr(2, 9),
+            x, y, program: null
+        };
+        this.state.bots.push(data);
+        const el = createBotElement(data);
+        el.classList.add('spawn-anim');
+        CONTAINER.appendChild(el);
+        const bot = {
+            data, el, phase: 'idle', ticksLeft: 0,
+            targetId: null, carryingId: null, interrupted: false,
+            fromX: x, fromY: y, toX: x, toY: y, animStart: 0, animDuration: 0
+        };
+        this.bots.set(data.id, bot);
+        saveState(this.state);
+        return bot;
+    }
+
+    removeBot(bot) {
+        // A carried shape drops where the bot died.
+        if (bot.carryingId) {
+            const shape = this.runtimeShapes.get(bot.carryingId);
+            if (shape) {
+                shape.setPosition(bot.data.x, bot.data.y);
+                const d = this.state.shapes.find(s => s.id === shape.id);
+                if (d) { d.x = bot.data.x; d.y = bot.data.y; }
+                shape.element.style.zIndex = '';
+                shape.element.style.transition = '';
+            }
+        }
+        if (this.state.botInForge === bot.data.id) this.state.botInForge = null;
+        bot.el.remove();
+        this.bots.delete(bot.data.id);
+        this.state.bots = this.state.bots.filter(b => b.id !== bot.data.id);
+        if (this.programmingBot === bot) this.closeRadialMenu();
+        saveState(this.state);
+    }
+
+    setBotProgram(bot, program) {
+        bot.data.program = program;
+        bot.phase = 'idle';
+        bot.targetId = null;
+        bot.el.innerHTML = botOutlineSVG();
+        if (program) bot.el.appendChild(createShapeElement(program, 'bot-target-icon'));
+        saveState(this.state);
+    }
+
+    // Stop a bot: clear its program and drop anything it is carrying
+    // where it stands, merging like any other drop.
+    clearBotProgram(bot) {
+        if (bot.carryingId) {
+            const shape = this.runtimeShapes.get(bot.carryingId);
+            bot.carryingId = null;
+            if (shape) {
+                shape.setPosition(bot.data.x, bot.data.y);
+                const d = this.state.shapes.find(s => s.id === shape.id);
+                if (d) { d.x = bot.data.x; d.y = bot.data.y; }
+                shape.element.style.zIndex = '';
+                shape.element.style.transition = '';
+                this.checkMerge(shape);
+            }
+        }
+        bot.interrupted = false;
+        // A bot stopped mid-move keeps its travel tilt otherwise:
+        // nothing clears it until its next arrival, which a stopped
+        // bot never makes.
+        bot.el.style.transform = '';
+        this.setBotProgram(bot, null);
+    }
+
+    botCentre(bot) {
+        return { x: bot.data.x + SHAPE_HALF, y: bot.data.y + SHAPE_HALF };
+    }
+
+    // A program's destination point. The forge is a place, not a
+    // point: its centre is wherever the wheel sits on this screen,
+    // so it survives resizes and device changes.
+    botDestination(program) {
+        if (program.destType === 'forge' && this.forge.overlay) {
+            const centre = this.forge.wheelCentre();
+            return { x: centre.x, y: centre.y };
+        }
+        return { x: program.destX, y: program.destY };
+    }
+
+    // Shapes a bot may take: matching board shapes not being dragged
+    // or handled by another bot, plus the forge shape. Not trash or
+    // spawner slots, and never another bot.
+    botCandidates(bot) {
+        const program = bot.data.program;
+        const busy = new Set();
+        this.bots.forEach(other => {
+            if (other === bot) return;
+            if (other.targetId) busy.add(other.targetId);
+            if (other.carryingId) busy.add(other.carryingId);
+        });
+        const dest = this.botDestination(program);
+        // A hexagon near the forge still needs delivering into it;
+        // anything else already at the destination is left alone.
+        const atDest = (x, y) =>
+            !(program.destType === 'forge' && program.sides === 6) &&
+            Math.hypot(x + SHAPE_HALF - dest.x, y + SHAPE_HALF - dest.y) < SHAPE_SIZE;
+        const list = [];
+        // Runtime positions, not saved ones: a shape launched from
+        // the forge keeps its launch point in the save until it
+        // settles, so saved positions can point at the wheel while
+        // the shape itself is across the board. Flying shapes are
+        // skipped entirely; they become candidates once they land.
+        this.runtimeShapes.forEach(shape => {
+            if (!programMatches(program, shape)) return;
+            if (busy.has(shape.id)) return;
+            if (this.draggedShape === shape) return;
+            if (shape.element.classList.contains('flying')) return;
+            if (atDest(shape.x, shape.y)) return;
+            list.push({ id: shape.id, x: shape.x, y: shape.y });
+        });
+        if (program.destType !== 'forge' && this.state.hexSlot &&
+            programMatches(program, this.state.hexSlot) && !busy.has('forge')) {
+            const centre = this.forge.wheelCentre();
+            const fx = centre.x - SHAPE_HALF;
+            const fy = centre.y - SHAPE_HALF;
+            if (!atDest(fx, fy)) list.push({ id: 'forge', x: fx, y: fy });
+        }
+        const c = this.botCentre(bot);
+        list.sort((a, b) =>
+            Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y));
+        return list;
+    }
+
+    startBotMove(bot, toX, toY, ticks, phase, instant) {
+        bot.phase = phase;
+        bot.ticksLeft = ticks;
+        bot.fromX = bot.data.x;
+        bot.fromY = bot.data.y;
+        bot.toX = toX;
+        bot.toY = toY;
+        bot.animStart = Date.now();
+        bot.animDuration = ticks * SPAWN_INTERVAL;
+        if (instant) {
+            bot.data.x = toX;
+            bot.data.y = toY;
+            this.positionBot(bot);
+        } else {
+            this.animateBots();
+        }
+    }
+
+    positionBot(bot) {
+        bot.el.style.left = `${bot.data.x}px`;
+        bot.el.style.top = `${bot.data.y}px`;
+        if (bot.carryingId) {
+            const shape = this.runtimeShapes.get(bot.carryingId);
+            if (shape) {
+                shape.setPosition(bot.data.x, bot.data.y);
+                const d = this.state.shapes.find(s => s.id === shape.id);
+                if (d) { d.x = bot.data.x; d.y = bot.data.y; }
+            }
+        }
+    }
+
+    animateBots() {
+        if (this.botAnimRunning || typeof requestAnimationFrame !== 'function') return;
+        this.botAnimRunning = true;
+        const step = () => {
+            let moving = false;
+            const now = Date.now();
+            this.bots.forEach(bot => {
+                if (bot.phase === 'idle' || this.programmingBot === bot ||
+                    this.draggedBot === bot) return;
+                moving = true;
+                const p = Math.min(1, (now - bot.animStart) / bot.animDuration);
+                // Ease in/out so tick-boundary starts and stops are soft.
+                const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+                bot.data.x = bot.fromX + (bot.toX - bot.fromX) * eased;
+                bot.data.y = bot.fromY + (bot.toY - bot.fromY) * eased;
+                const dx = bot.toX - bot.fromX;
+                const dy = bot.toY - bot.fromY;
+                if (Math.hypot(dx, dy) > 1) {
+                    const tilt = Math.max(-18, Math.min(18, dx * 0.05));
+                    bot.el.style.transform = `rotate(${tilt}deg)`;
+                }
+                this.positionBot(bot);
+            });
+            if (moving) requestAnimationFrame(step);
+            else this.botAnimRunning = false;
+        };
+        requestAnimationFrame(step);
+    }
+
+    // Plan the bot's next action from scratch. Called whenever it has
+    // no task, so deliveries, interruptions and reprogramming all
+    // funnel through here.
+    planBot(bot, instant) {
+        if (bot.data.program) this.leaveForge(bot);
+        bot.phase = 'idle';
+        bot.targetId = null;
+        const program = bot.data.program;
+        if (!program || this.programmingBot === bot) return;
+        if (bot.carryingId) {
+            // Already holding a shape (dragged mid-carry, or
+            // reprogrammed): finish the delivery first.
+            const dest = this.botDestination(program);
+            this.startBotMove(bot, dest.x - SHAPE_HALF, dest.y - SHAPE_HALF,
+                2, 'carry', instant);
+            return;
+        }
+        const candidates = this.botCandidates(bot);
+        if (candidates.length) {
+            const target = candidates[0];
+            bot.targetId = target.id;
+            this.startBotMove(bot, target.x, target.y, 1, 'fetch', instant);
+        } else {
+            // Nothing to fetch: head home to the destination and wait.
+            // A forge bot waits beside the wheel, not in its centre.
+            const dest = this.botDestination(program);
+            const homeX = program.destType === 'forge' ? dest.x + 150 : dest.x;
+            const dx = Math.min(Math.max(homeX - SHAPE_HALF, 0),
+                window.innerWidth - SHAPE_SIZE);
+            const dy = Math.min(Math.max(dest.y - SHAPE_HALF, 0),
+                window.innerHeight - SHAPE_SIZE);
+            if (Math.hypot(bot.data.x - dx, bot.data.y - dy) > 1) {
+                this.startBotMove(bot, dx, dy, 1, 'return', instant);
+            }
+        }
+    }
+
+    botTick(instant) {
+        this.bots.forEach(bot => {
+            if (this.programmingBot === bot || this.draggedBot === bot) return;
+            if (this.state.botInForge === bot.data.id && !bot.data.program) return;
+            if (bot.interrupted) {
+                // Player grabbed its target or the bot itself: stop
+                // where it is and re-plan.
+                bot.interrupted = false;
+                if (bot.carryingId) {
+                    // Keep carrying; just re-plan the delivery.
+                    const program = bot.data.program;
+                    if (program) {
+                        const dest = this.botDestination(program);
+                        this.startBotMove(bot, dest.x - SHAPE_HALF,
+                            dest.y - SHAPE_HALF, 2, 'carry', instant);
+                        return;
+                    }
+                }
+                this.planBot(bot, instant);
+                return;
+            }
+            if (bot.phase === 'idle') {
+                this.planBot(bot, instant);
+                return;
+            }
+            bot.ticksLeft--;
+            if (bot.ticksLeft > 0) return;
+            // Arrived.
+            bot.data.x = bot.toX;
+            bot.data.y = bot.toY;
+            this.positionBot(bot);
+            bot.el.style.transform = '';
+            if (bot.phase === 'fetch') this.botPickup(bot, instant);
+            else if (bot.phase === 'carry' || bot.phase === 'wait') this.botDrop(bot, instant);
+            else this.planBot(bot, instant); // return: wait/plan at home
+        });
+    }
+
+    botPickup(bot, instant) {
+        const program = bot.data.program;
+        let shape = null;
+        if (bot.targetId === 'forge') {
+            const slot = this.state.hexSlot;
+            if (slot && programMatches(program, slot)) {
+                this.state.hexSlot = null;
+                this.forge.render();
+                shape = this.spawnShape(bot.data.x, bot.data.y, slot.color,
+                    slot.sides, [...(slot.attributes || [])], false);
+                this.refreshCounter();
+            }
+        } else {
+            shape = this.runtimeShapes.get(bot.targetId);
+            if (shape && this.draggedShape === shape) shape = null;
+            if (shape && !programMatches(program, shape)) shape = null;
+            // The shape moved while the bot was fetching it (launched,
+            // merged, nudged): don't teleport it into the bot's grip
+            // from across the board — re-plan instead.
+            if (shape && Math.hypot(shape.x - bot.data.x, shape.y - bot.data.y) > SHAPE_SIZE) {
+                shape = null;
+            }
+        }
+        bot.targetId = null;
+        if (!shape) {
+            this.planBot(bot, instant);
+            return;
+        }
+        bot.carryingId = shape.id;
+        shape.element.style.zIndex = '2500';
+        shape.element.style.transition = 'none';
+        this.positionBot(bot);
+        const dest = this.botDestination(program);
+        this.startBotMove(bot, dest.x - SHAPE_HALF,
+            dest.y - SHAPE_HALF, 2, 'carry', instant);
+    }
+
+    botDrop(bot, instant) {
+        const shape = this.runtimeShapes.get(bot.carryingId);
+        const program = bot.data.program;
+        if (shape && program && program.destType === 'forge' && shape.sides === 6) {
+            if (this.state.hexSlot || this.state.botInForge || this.forge.converting) {
+                // Forge busy: hold the hexagon and retry next tick
+                // rather than dropping it where it would be stranded.
+                this.startBotMove(bot, bot.data.x, bot.data.y, 1, 'wait', instant);
+                return;
+            }
+            bot.carryingId = null;
+            shape.element.style.zIndex = '';
+            shape.element.style.transition = '';
+            this.state.hexSlot = slotDataOf(shape);
+            this.removeShape(shape);
+            this.forge.render();
+            this.refreshCounter();
+            saveState(this.state);
+            this.forge.autoSpinLaunch(instant);
+            this.planBot(bot, instant);
+            return;
+        }
+        bot.carryingId = null;
+        if (shape) {
+            shape.element.style.zIndex = '';
+            shape.element.style.transition = '';
+            shape.setPosition(bot.data.x, bot.data.y);
+            const d = this.state.shapes.find(s => s.id === shape.id);
+            if (d) { d.x = bot.data.x; d.y = bot.data.y; }
+            // Merging happens on drop, like a player's drop.
+            this.checkMerge(shape);
+        }
+        saveState(this.state);
+        this.planBot(bot, instant);
+    }
+
+    // Keep a freshly forged bot centred in the wheel (hidden while
+    // the panel is closed, like the hex slot it replaces).
+    syncForgeBot() {
+        if (!this.state.botInForge) return;
+        const bot = this.bots.get(this.state.botInForge);
+        if (!bot) { this.state.botInForge = null; return; }
+        const open = this.forge.overlay &&
+            !this.forge.overlay.classList.contains('hidden');
+        bot.el.style.display = open ? '' : 'none';
+        if (open) {
+            const centre = this.forge.wheelCentre();
+            bot.data.x = centre.x - SHAPE_HALF;
+            bot.data.y = centre.y - SHAPE_HALF;
+            this.positionBot(bot);
+            bot.el.style.zIndex = '2600';
+        }
+    }
+
+    leaveForge(bot) {
+        if (this.state.botInForge !== bot.data.id) return;
+        this.state.botInForge = null;
+        bot.el.style.display = '';
+        bot.el.style.zIndex = '';
+        saveState(this.state);
+        this.forge.render();
+    }
+
+    // The centre slot rejects bots: a bot dropped on the forge
+    // settles just outside the wheel instead of going in.
+    settleBotOutsideForge(bot) {
+        const centre = this.forge.wheelCentre();
+        let dx = (bot.data.x + SHAPE_HALF) - centre.x;
+        let dy = (bot.data.y + SHAPE_HALF) - centre.y;
+        if (Math.hypot(dx, dy) < 1) { dx = 0; dy = -1; }
+        const d = Math.hypot(dx, dy);
+        bot.data.x = Math.min(Math.max(centre.x + dx / d * 140 - SHAPE_HALF, 0),
+            window.innerWidth - SHAPE_SIZE);
+        bot.data.y = Math.min(Math.max(centre.y + dy / d * 140 - SHAPE_HALF, 0),
+            window.innerHeight - SHAPE_SIZE);
+        this.positionBot(bot);
+        saveState(this.state);
+    }
+
+    // --- Bot programming (radial menu) ---
+
+    openRadialMenu(bot) {
+        this.closeRadialMenu();
+        this.programmingBot = bot;
+        // Paused for programming: sit upright, not frozen mid-tilt.
+        bot.el.style.transform = '';
+        const current = bot.data.program;
+        this.radialSelection = current
+            ? { color: current.color, sides: current.sides, attributes: [...current.attributes] }
+            : { color: 'red', sides: 2, attributes: [] };
+        const menu = document.createElement('div');
+        menu.classList.add('radial-menu');
+        menu.addEventListener('pointerdown', (e) => e.stopPropagation());
+        menu.addEventListener('pointerdown', (e) => e.stopPropagation());
+        this.radialMenuEl = menu;
+        CONTAINER.appendChild(menu);
+        this.renderRadialMenu();
+    }
+
+    closeRadialMenu() {
+        if (this.radialMenuEl) this.radialMenuEl.remove();
+        this.radialMenuEl = null;
+        this.programmingBot = null;
+        this.radialSelection = null;
+    }
+
+    renderRadialMenu() {
+        const bot = this.programmingBot;
+        const menu = this.radialMenuEl;
+        if (!bot || !menu) return;
+        const sel = this.radialSelection;
+        const seen = this.state.seen;
+        menu.innerHTML = '';
+        // Keep every segment reachable: the menu is 368px across, so
+        // on a narrow phone it scales down to fit, and its centre
+        // clamps away from the edges when the bot sits near one
+        // (a forge bot waiting beside the wheel, say). The bot itself
+        // doesn't move; only the menu shifts toward screen centre.
+        const MENU_R = 184, MENU_MARGIN = 8;
+        const scale = Math.min(1,
+            (window.innerWidth - 2 * MENU_MARGIN) / (2 * MENU_R),
+            (window.innerHeight - 2 * MENU_MARGIN) / (2 * MENU_R));
+        const clampCentre = (v, size) => Math.min(
+            Math.max(v, MENU_R * scale + MENU_MARGIN),
+            size - MENU_R * scale - MENU_MARGIN);
+        const cx = clampCentre(bot.data.x + SHAPE_HALF, window.innerWidth);
+        const cy = clampCentre(bot.data.y + SHAPE_HALF, window.innerHeight);
+        menu.style.left = `${cx}px`;
+        menu.style.top = `${cy}px`;
+        menu.style.transform = scale < 1 ? `scale(${scale.toFixed(3)})` : '';
+
+        // The rings themselves: trapezoidal (annular-sector) segments,
+        // one per option, drawn as SVG behind the icons. The option
+        // buttons stay as invisible click targets over their segment.
+        const segLayer = document.createElement('div');
+        segLayer.classList.add('radial-segments');
+        const svgEl = (tag) => document.createElementNS
+            ? document.createElementNS('http://www.w3.org/2000/svg', tag)
+            : document.createElement(tag);
+        const segSvg = svgEl('svg');
+        segSvg.setAttribute('viewBox', '-184 -184 368 368');
+        segLayer.appendChild(segSvg);
+        menu.appendChild(segLayer);
+        const polar = (r, a) => `${(r * Math.cos(a)).toFixed(1)},${(r * Math.sin(a)).toFixed(1)}`;
+        const segmentPath = (ring, index, count) => {
+            // Contiguous bands, no gaps: segments share edges and the
+            // stroke delineates them.
+            const [rIn, rOut] = [[40, 88], [88, 136], [136, 184]][ring];
+            const mid = (index / count) * 2 * Math.PI - Math.PI / 2;
+            const half = Math.PI / count;
+            const a0 = mid - half, a1 = mid + half;
+            return `M${polar(rIn, a0)} L${polar(rOut, a0)} ` +
+                `A${rOut},${rOut} 0 0 1 ${polar(rOut, a1)} ` +
+                `L${polar(rIn, a1)} A${rIn},${rIn} 0 0 0 ${polar(rIn, a0)} Z`;
+        };
+
+        const addOption = (ring, index, count, build, selected, enabled, onPick) => {
+            const angle = (index / count) * 2 * Math.PI - Math.PI / 2;
+            const radius = [64, 112, 160][ring];
+            // The whole segment is the click target.
+            const seg = svgEl('path');
+            seg.setAttribute('class', 'radial-segment' +
+                (selected ? ' selected' : '') + (enabled ? '' : ' undiscovered'));
+            seg.setAttribute('d', segmentPath(ring, index, count));
+            if (enabled) {
+                seg.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    onPick();
+                    this.renderRadialMenu();
+                });
+            }
+            segSvg.appendChild(seg);
+            const btn = document.createElement('button');
+            btn.classList.add('radial-option');
+            if (selected) btn.classList.add('selected');
+            if (!enabled) btn.classList.add('undiscovered');
+            btn.style.left = `${Math.cos(angle) * radius}px`;
+            btn.style.top = `${Math.sin(angle) * radius}px`;
+            if (enabled) build(btn); // undiscovered: empty segment, no icon
+            if (enabled) {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    onPick();
+                    this.renderRadialMenu();
+                });
+            }
+            menu.appendChild(btn);
+        };
+
+        // Outer ring: number of sides (2..11) — most options, most room.
+        // No 12: merging past 11 wraps to a mixable circle, so a
+        // 12-sided shape never exists to fetch. Gaps for unseen.
+        for (let sides = 2; sides <= 11; sides++) {
+            addOption(2, sides - 2, 10, (btn) => {
+                btn.appendChild(createShapeElement(
+                    { color: sel.color, sides, attributes: [] }, 'radial-icon'));
+            }, sel.sides === sides, seen.sides.includes(sides),
+            () => { sel.sides = sides; });
+        }
+        // Middle ring: colour, in wheel order.
+        COLOR_WHEEL.forEach((color, i) => {
+            addOption(1, i, COLOR_WHEEL.length, (btn) => {
+                btn.appendChild(createShapeElement(
+                    { color, sides: sel.sides, attributes: [] }, 'radial-icon'));
+            }, sel.color === color, seen.colors.includes(color),
+            () => { sel.color = color; });
+        });
+        // Inner ring: attributes — plain, spawner, mixable (fewest
+        // options). An undiscovered attribute leaves a gap that
+        // hints it exists.
+        const attrOptions = [[], ['spawner'], ['mixable']];
+        attrOptions.forEach((attrs, i) => {
+            const enabled = attrs.every(a => seen.attributes.includes(a));
+            addOption(0, i, attrOptions.length, (btn) => {
+                btn.appendChild(createShapeElement(
+                    { color: sel.color, sides: sel.sides, attributes: attrs },
+                    'radial-icon'));
+            }, JSON.stringify(sel.attributes) === JSON.stringify(attrs), enabled,
+            () => { sel.attributes = [...attrs]; });
+        });
+
+        // Centre: the selected shape. Tapping it moves on to picking
+        // the destination point.
+        const centre = document.createElement('button');
+        centre.classList.add('radial-centre');
+        centre.appendChild(createShapeElement(sel, 'radial-centre-icon'));
+        centre.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const program = { ...sel, attributes: [...sel.attributes] };
+            const botId = bot.data.id;
+            this.closeRadialMenu();
+            this.destinationPick = { botId, program };
+            this.showDestMarker(bot.data.x + SHAPE_HALF, bot.data.y + SHAPE_HALF);
+        });
+        menu.appendChild(centre);
+
+        // Pause button just outside the top-right of the menu: stops
+        // the bot by clearing its program. Only shown when there is
+        // a program to clear. The menu stays open so a fresh program
+        // can be set straight away.
+        if (bot.data.program) {
+            const pause = document.createElement('button');
+            pause.classList.add('radial-pause');
+            pause.setAttribute('aria-label', 'Stop bot');
+            pause.title = 'Stop bot';
+            pause.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20">' +
+                '<rect x="6" y="5" width="4" height="14" rx="1" fill="rgba(255,255,255,0.9)"/>' +
+                '<rect x="14" y="5" width="4" height="14" rx="1" fill="rgba(255,255,255,0.9)"/>' +
+                '</svg>';
+            pause.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.clearBotProgram(bot);
+                this.renderRadialMenu();
+            });
+            menu.appendChild(pause);
+        }
+    }
+
+    // Tapping the forge (wheel or corner button) while picking a
+    // destination makes the forge itself the destination.
+    pickForgeDestination() {
+        if (!this.destinationPick) return false;
+        const { botId, program } = this.destinationPick;
+        this.destinationPick = null;
+        this.hideDestMarker();
+        this.clearDropHighlights();
+        const bot = this.bots.get(botId);
+        if (bot) {
+            const centre = this.forge.wheelCentre();
+            program.destType = 'forge';
+            program.destX = centre.x;
+            program.destY = centre.y;
+            this.setBotProgram(bot, program);
+            this.planBot(bot, false);
+        }
+        return true;
+    }
+
+    showDestMarker(x, y) {
+        this.hideDestMarker();
+        const marker = document.createElement('div');
+        marker.classList.add('bot-dest-marker');
+        marker.style.left = `${x}px`;
+        marker.style.top = `${y}px`;
+        CONTAINER.appendChild(marker);
+        this.destMarkerEl = marker;
+    }
+
+    hideDestMarker() {
+        if (this.destMarkerEl) this.destMarkerEl.remove();
+        this.destMarkerEl = null;
+    }
+
+    highlightDestination(bot) {
+        if (!bot.data.program) return;
+        const dest = this.botDestination(bot.data.program);
+        this.showDestMarker(dest.x, dest.y);
+        clearTimeout(this.destMarkerTimer);
+        this.destMarkerTimer = setTimeout(() => {
+            if (!this.destinationPick) this.hideDestMarker();
+        }, 2000);
+    }
+
+    // Offline progress steps the same tick the live game runs —
+    // spawn roll plus bot state machines — capped at 1 hour.
+    // Bots keep working through the cap even at the shape limit,
+    // since their merges are what frees space.
     processOfflineSpawns() {
         const lastActive = this.state.lastActiveTime;
         if (!lastActive) return;
-
         const now = Date.now();
-        const diff = now - lastActive;
-        const spawnsNeeded = Math.floor(diff / SPAWN_INTERVAL);
-        if (spawnsNeeded <= 2) return; // Skip if too few spawns needed
-        // Simulate ticks, but cap by shapes spawned rather than rolls made,
-        // so an empty slot doesn't eat into the offline allowance.
-        let spawned = 0;
-        const maxIterations = Math.min(spawnsNeeded, OFFLINE_SPAWN_LIMIT * 10);
-        for (let i = 0; i < maxIterations && spawned < OFFLINE_SPAWN_LIMIT; i++) {
-            if (this.totalShapes() >= MAX_SHAPES) break;
-            const spawnSlot = this.slots.roll();
-            if (spawnSlot) {
-                this.spawnShape(undefined, undefined, spawnSlot.color, spawnSlot.sides,
-                    hasAttr(spawnSlot, 'spawner') ? [] : [...spawnSlot.attributes]);
-                spawned++;
-                // Consume spawn slot if not spawner
-                if (!hasAttr(spawnSlot, 'spawner')) {
-                    this.slots.clearSlot(spawnSlot.index);
-                }
-            }
-        }
-
+        const ticks = Math.min(
+            Math.floor((now - lastActive) / SPAWN_INTERVAL), OFFLINE_TICK_LIMIT);
+        if (ticks <= 2) return; // Skip if too little time passed
+        for (let i = 0; i < ticks; i++) this.tick(true);
         this.state.lastActiveTime = now;
         saveState(this.state);
     }
@@ -1187,14 +2147,14 @@ class Game {
     }
 
     // A flung forge wheel launches the converted shape onto the board.
-    ejectFromForge(slot, vx, vy, cx, cy) {
+    ejectFromForge(slot, vx, vy, cx, cy, instant = false) {
         const shape = this.spawnShape(cx - SHAPE_HALF, cy - SHAPE_HALF, slot.color, slot.sides,
             [...(slot.attributes || [])], false);
         saveState(this.state);
-        this.flyShape(shape, vx, vy);
+        this.flyShape(shape, vx, vy, instant);
     }
 
-    flyShape(shape, vx, vy) {
+    flyShape(shape, vx, vy, instant = false) {
         const settle = () => {
             shape.element.classList.remove('flying');
             shape.element.style.transform = '';
@@ -1203,15 +2163,9 @@ class Game {
             saveState(this.state);
             this.checkMerge(shape);
         };
-        if (typeof requestAnimationFrame !== 'function') { settle(); return; }
-        shape.element.classList.add('flying');
+        // One physics step; returns true once the shape has settled.
         let rotation = 0;
-        let last = Date.now();
-        const start = last;
-        const step = () => {
-            const now = Date.now();
-            const dt = Math.min(0.033, (now - last) / 1000);
-            last = now;
+        const stepPhysics = (dt) => {
             // Top-down pool table: no gravity, just cloth friction
             // strong enough to stop within a wall bounce or two.
             const friction = Math.exp(-1.5 * dt);
@@ -1226,10 +2180,34 @@ class Game {
             if (shape.y < 0) { shape.y = 0; vy = -vy * 0.78; }
             if (shape.y > maxY) { shape.y = maxY; vy = -vy * 0.78; }
             rotation += vx * dt * 0.25;
+            return Math.hypot(vx, vy) < 55;
+        };
+        if (instant) {
+            // Offline catch-up steps whole ticks synchronously, so
+            // the flight has to resolve synchronously too. Leaving
+            // it to animation frames would stack every launched
+            // circle at the wheel centre for the whole simulation,
+            // then fling them all out at once on return — merging
+            // wherever they happen to land, unsorted.
+            for (let t = 0; t < 5; t += 1 / 60) {
+                if (stepPhysics(1 / 60)) break;
+            }
+            shape.setPosition(shape.x, shape.y);
+            settle();
+            return;
+        }
+        if (typeof requestAnimationFrame !== 'function') { settle(); return; }
+        shape.element.classList.add('flying');
+        let last = Date.now();
+        const start = last;
+        const step = () => {
+            const now = Date.now();
+            const dt = Math.min(0.033, (now - last) / 1000);
+            last = now;
+            const done = stepPhysics(dt);
             shape.setPosition(shape.x, shape.y);
             shape.element.style.transform = `rotate(${rotation}deg)`;
-            const speed = Math.hypot(vx, vy);
-            if (speed < 55 || now - start > 5000) {
+            if (done || now - start > 5000) {
                 settle();
                 return;
             }
@@ -1239,11 +2217,23 @@ class Game {
     }
 
     onSpawnerShapeDown(e) {
+        if (this.pickForgeDestination()) return;
         this.recoverStaleDrag(e);
         if (this.draggedShape || this.pendingExtraction) return;
         if (!this.state.hexSlot) return;
         this.pendingExtraction = {
             type: 'forge',
+            startX: e.clientX, startY: e.clientY, pointerId: e.pointerId
+        };
+    }
+
+    onFormulaShapeDown(color, e) {
+        if (this.pickForgeDestination()) return;
+        this.recoverStaleDrag(e);
+        if (this.draggedShape || this.pendingExtraction) return;
+        if (!this.state.formulaFed.includes(color)) return;
+        this.pendingExtraction = {
+            type: 'formula', color,
             startX: e.clientX, startY: e.clientY, pointerId: e.pointerId
         };
     }
@@ -1268,6 +2258,14 @@ class Game {
             if (!slot) return;
             this.slots.clearSlot(pending.index);
             this.dragSource = { type: 'rng', index: pending.index };
+        } else if (pending.type === 'formula') {
+            if (!this.state.formulaFed.includes(pending.color)) return;
+            slot = { color: pending.color, sides: 6, attributes: [] };
+            this.state.formulaFed = this.state.formulaFed
+                .filter(c => c !== pending.color);
+            this.forge.render();
+            saveState(this.state);
+            this.dragSource = { type: 'formula', color: pending.color };
         } else if (pending.type === 'forge') {
             slot = this.state.hexSlot;
             if (!slot) return;
@@ -1316,6 +2314,13 @@ class Game {
             if (this.dragSource.type === 'rng' && this.state.rngSlots[this.dragSource.index] === null) {
                 this.state.rngSlots[this.dragSource.index] = slotData;
                 this.slots.render();
+                this.removeShape(shape);
+                return;
+            }
+            if (this.dragSource.type === 'formula' &&
+                !this.state.formulaFed.includes(this.dragSource.color)) {
+                this.state.formulaFed.push(this.dragSource.color);
+                this.forge.render();
                 this.removeShape(shape);
                 return;
             }
@@ -1447,6 +2452,17 @@ class Game {
     }
 
     onPointerCancel(e) {
+        if (this.botPress && e.pointerId === this.botPress.pointerId) {
+            clearTimeout(this.botPressTimer);
+            if (this.draggedBot) {
+                this.draggedBot.el.style.zIndex = '';
+                this.clearDropHighlights();
+                this.planBot(this.draggedBot, false);
+                this.draggedBot = null;
+            }
+            this.botPress = null;
+            return;
+        }
         if (this.pendingExtraction && e.pointerId === this.pendingExtraction.pointerId) {
             this.pendingExtraction = null;
             return;
@@ -1471,11 +2487,67 @@ class Game {
 
     onPointerDown(e) {
         this.recoverStaleDrag(e);
+        // Picking a bot destination: this tap is the point.
+        if (this.destinationPick) {
+            if (this.forge.checkDrop(e.clientX, e.clientY)) {
+                this.pickForgeDestination();
+                return;
+            }
+            const { botId, program } = this.destinationPick;
+            this.destinationPick = null;
+            this.hideDestMarker();
+            this.clearDropHighlights();
+            const bot = this.bots.get(botId);
+            if (bot) {
+                delete program.destType;
+                program.destX = e.clientX;
+                program.destY = e.clientY;
+                this.setBotProgram(bot, program);
+                this.planBot(bot, false);
+            }
+            return;
+        }
+        // A tap outside an open radial menu closes it unchanged.
+        if (this.programmingBot) {
+            this.closeRadialMenu();
+            return;
+        }
         // Ignore if already dragging
-        if (this.draggedShape) return;
+        if (this.draggedShape || this.draggedBot) return;
+
+        const botTarget = e.target.closest && e.target.closest('.bot-shape');
+        if (botTarget) {
+            const bot = this.bots.get(botTarget.dataset.botId);
+            if (bot) {
+                this.botPress = {
+                    bot, pointerId: e.pointerId,
+                    startX: e.clientX, startY: e.clientY,
+                    offsetX: e.clientX - bot.data.x,
+                    offsetY: e.clientY - bot.data.y,
+                    moved: false
+                };
+                clearTimeout(this.botPressTimer);
+                this.botPressTimer = setTimeout(() => {
+                    if (this.botPress && !this.botPress.moved) {
+                        const pressed = this.botPress.bot;
+                        this.botPress = null;
+                        this.openRadialMenu(pressed);
+                    }
+                }, 650);
+            }
+            return;
+        }
 
         const target = e.target.closest('.shape');
         if (!target) return;
+        // A shape being carried by a bot can't be grabbed; grabbing a
+        // shape a bot is heading for makes it stop and re-plan.
+        let grabbedByBot = false;
+        this.bots.forEach(bot => {
+            if (bot.carryingId === target.dataset.id) grabbedByBot = true;
+            if (bot.targetId === target.dataset.id) bot.interrupted = true;
+        });
+        if (grabbedByBot) return;
 
         const id = target.dataset.id;
         this.draggedShape = this.runtimeShapes.get(id);
@@ -1501,6 +2573,40 @@ class Game {
     }
 
     onPointerMove(e) {
+        if (this.destinationPick) {
+            if (this.forge.checkDrop(e.clientX, e.clientY)) {
+                const centre = this.forge.wheelCentre();
+                this.showDestMarker(centre.x, centre.y);
+                this.updateDropHighlights(e.clientX, e.clientY);
+            } else {
+                this.showDestMarker(e.clientX, e.clientY);
+                this.clearDropHighlights();
+            }
+            return;
+        }
+        if (this.botPress && e.pointerId === this.botPress.pointerId) {
+            const dx = e.clientX - this.botPress.startX;
+            const dy = e.clientY - this.botPress.startY;
+            if (!this.botPress.moved && Math.hypot(dx, dy) >= 10) {
+                // Dragging a bot stops its current action; it
+                // re-plans when dropped.
+                this.botPress.moved = true;
+                clearTimeout(this.botPressTimer);
+                this.draggedBot = this.botPress.bot;
+                this.leaveForge(this.draggedBot);
+                this.draggedBot.phase = 'idle';
+                this.draggedBot.targetId = null;
+                this.draggedBot.el.style.zIndex = '3000';
+            }
+            if (this.draggedBot) {
+                const bot = this.draggedBot;
+                bot.data.x = e.clientX - this.botPress.offsetX;
+                bot.data.y = e.clientY - this.botPress.offsetY;
+                this.positionBot(bot);
+                this.updateDropHighlights(e.clientX, e.clientY);
+            }
+            return;
+        }
         if (this.pendingExtraction && e.pointerId === this.pendingExtraction.pointerId) {
             const dx = e.clientX - this.pendingExtraction.startX;
             const dy = e.clientY - this.pendingExtraction.startY;
@@ -1525,6 +2631,34 @@ class Game {
     }
 
     onPointerUp(e) {
+        if (this.botPress && e.pointerId === this.botPress.pointerId) {
+            clearTimeout(this.botPressTimer);
+            const bot = this.botPress.bot;
+            const wasDrag = this.botPress.moved;
+            this.botPress = null;
+            if (wasDrag && this.draggedBot === bot) {
+                this.draggedBot = null;
+                bot.el.style.zIndex = '';
+                this.clearDropHighlights();
+                if (this.trashUI.checkDrop(e.clientX, e.clientY)) {
+                    this.removeBot(bot); // destroyed, no refund
+                } else if (this.forge.checkDrop(e.clientX, e.clientY)) {
+                    this.settleBotOutsideForge(bot);
+                    this.planBot(bot, false);
+                } else {
+                    saveState(this.state);
+                    this.planBot(bot, false);
+                }
+            } else if (!wasDrag) {
+                // A tap on a bot with no task opens its programming
+                // menu (holding works too, but nothing else in the
+                // game is hold-to-open, so a tap has to teach it).
+                // A working bot just highlights its destination.
+                if (bot.phase === 'idle') this.openRadialMenu(bot);
+                else this.highlightDestination(bot);
+            }
+            return;
+        }
         // A tap on a panel shape that never became a drag: nothing happens.
         if (this.pendingExtraction && e.pointerId === this.pendingExtraction.pointerId) {
             this.pendingExtraction = null;
@@ -1545,6 +2679,18 @@ class Game {
             this.dragStart = null;
             this.dragSource = null;
         };
+
+        // Drop on the formula slot spilling over the forge wheel
+        const formulaColor = this.forge.formulaDropAt(e.clientX, e.clientY);
+        if (formulaColor) {
+            if (this.forge.feedFormula(this.draggedShape, formulaColor)) {
+                this.removeShape(this.draggedShape);
+            } else {
+                this.settleRefusedDrop(e, this.forge, 24);
+            }
+            finishDrag();
+            return;
+        }
 
         // Drop on the spawner panel or dice button: stock the shape in a slot
         const dropSlotIndex = this.slots.checkDrop(e.clientX, e.clientY);
@@ -1606,8 +2752,12 @@ class Game {
         // Level N -> Needs N -> Makes Level N+1
 
         const needed = shape.sides;
+        const busyIds = new Set();
+        this.bots.forEach(bot => { if (bot.carryingId) busyIds.add(bot.carryingId); });
         const candidates = Array.from(this.runtimeShapes.values()).filter(s => {
             if (s === shape) return false;
+            if (busyIds.has(s.id)) return false;
+            if (this.draggedShape && s === this.draggedShape && s !== shape) return false;
             // Basic checks
             if (s.sides !== shape.sides || s.color !== shape.color) return false;
 
@@ -1723,8 +2873,16 @@ class Game {
         this.state.hexSlot = imported.hexSlot;
         this.state.trashSlot = imported.trashSlot;
         this.state.forgeEdges = imported.forgeEdges;
+        this.state.formulaFed = imported.formulaFed;
+        this.state.bots = imported.bots;
+        this.state.botInForge = imported.botInForge;
+        this.state.seen = imported.seen;
+        this.closeRadialMenu();
+        this.destinationPick = null;
+        this.hideDestMarker();
         saveState(this.state);
         this.rehydrateShapes();
+        this.rehydrateBots();
         this.slots.render();
         this.forge.render();
         this.trashUI.render();
@@ -1739,6 +2897,11 @@ class Game {
         // Destroy all runtime shapes
         this.runtimeShapes.forEach(shape => shape.destroy());
         this.runtimeShapes.clear();
+        this.bots.forEach(bot => bot.el.remove());
+        this.bots.clear();
+        this.closeRadialMenu();
+        this.destinationPick = null;
+        this.hideDestMarker();
 
         // Reset state
         this.state.reset();

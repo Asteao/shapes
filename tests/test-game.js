@@ -6,9 +6,10 @@ class El{
  get classList(){const s=this._classes;return{add:(...c)=>c.forEach(x=>s.add(x)),remove:(...c)=>c.forEach(x=>s.delete(x)),toggle:(c,f)=>{f===undefined?(s.has(c)?s.delete(c):s.add(c)):(f?s.add(c):s.delete(c))},contains:c=>s.has(c)};}
  set innerHTML(v){this._innerHTML=v;if(v==='')this.children=[];}
  get innerHTML(){return this._innerHTML;}
- appendChild(c){this.children.push(c);return c;}
+ appendChild(c){c.parent=this;this.children.push(c);return c;}
  addEventListener(t,f){(this.listeners[t]??=[]).push(f);}
- remove(){this.removed=true;}
+ setAttribute(k,v){(this.attrs??={})[k]=v;if(k==='class')v.split(' ').forEach(c=>this._classes.add(c));}
+ remove(){this.removed=true;if(this.parent){const i=this.parent.children.indexOf(this);if(i>-1)this.parent.children.splice(i,1);}}
  querySelector(sel){const cls=sel.replace('.','');const walk=el=>{for(const c of el.children){if(c._classes.has(cls))return c;const r=walk(c);if(r)return r;}return null;};return walk(this);}
  querySelectorAll(){return [];}
  getBoundingClientRect(){return{left:0,top:0,right:100,bottom:100,width:100,height:100};}
@@ -222,5 +223,213 @@ const game=ctx.__game;
  assert.ok(tri.includes('87.5%'),'triangle base centred: '+tri);
  const hex=ctx.__polygonClipPath(6);
  assert.ok(hex.includes('50.0% 0.0%'),'hexagon unchanged: '+hex);
+ // --- bot shapes ---
+ game.reset();
+ game.state.forgeEdges=['red','blue','yellow'];
+ assert.ok(game.forge.formulaActive,'formula active with primary edges');
+ assert.strictEqual(game.forge.feedFormula({color:'orange',sides:6,attributes:[]},'red'),false,'wrong colour refused');
+ assert.strictEqual(game.forge.feedFormula({color:'blue',sides:6,attributes:[]},'red'),false,'hex in wrong slot refused');
+ assert.strictEqual(game.forge.feedFormula({color:'red',sides:6,attributes:['spawner']},'red'),false,'spawner hex refused');
+ assert.ok(game.forge.feedFormula({color:'red',sides:6,attributes:[]},'red'));
+ assert.ok(game.forge.feedFormula({color:'blue',sides:6,attributes:[]},'blue'));
+ assert.ok(!game.forge.formulaReady);
+ assert.ok(game.forge.feedFormula({color:'yellow',sides:6,attributes:[]},'yellow'));
+ assert.ok(game.forge.formulaReady,'formula ready with three plain hexes');
+ // fed hexes can be pulled back out of their slots
+ game.onFormulaShapeDown('red',{clientX:0,clientY:0,pointerId:1,isPrimary:true});
+ game.beginExtraction({clientX:200,clientY:200,pointerId:1});
+ assert.ok(!game.state.formulaFed.includes('red'),'red hex removed from formula slot');
+ assert.ok(game.draggedShape && game.draggedShape.color==='red' && game.draggedShape.sides===6,
+   'extracted hex is being dragged');
+ game.cancelDrag();
+ assert.ok(game.state.formulaFed.includes('red'),'cancelled extraction returns hex to slot');
+ game.forge.forgeBot();
+ assert.strictEqual(game.state.bots.length,1,'bot forged');
+ assert.strictEqual(game.state.forgeEdges.length,0,'primary edges consumed');
+ assert.strictEqual(game.state.formulaFed.length,0,'fed hexes consumed');
+ assert.strictEqual(game.state.botInForge,game.state.bots[0].id,'bot spawns in forge centre slot');
+ const bot=[...game.bots.values()][0];
+ game.leaveForge(bot);
+ assert.strictEqual(game.state.botInForge,null,'moving bot off slot restores hex slot');
+ // program: gather plain red circles to (500,400); two circles merge there
+ const c1=game.spawnShape(100,100,'red',2,[],false);
+ const c2=game.spawnShape(500,400,'red',2,[],false);
+ game.setBotProgram(bot,{color:'red',sides:2,attributes:[],destX:500,destY:400});
+ game.botTick(true); // plan + fetch start (instant: arrives)
+ assert.strictEqual(bot.phase,'fetch');
+ game.botTick(true); // pickup, carry starts
+ assert.strictEqual(bot.phase,'carry');
+ assert.strictEqual(bot.carryingId,c1.id,'nearest red circle picked up');
+ game.botTick(true); // carry tick 1
+ assert.strictEqual(bot.phase,'carry');
+ game.botTick(true); // drop at destination, merges with c2, re-plans
+ assert.ok(!game.state.shapes.some(s=>s.id===c1.id),'delivered circle merged away');
+ assert.ok(game.state.shapes.some(s=>s.color==='red'&&s.sides===3),'red triangle at destination');
+ // no match: bot returns home and waits
+ for(let i=0;i<4;i++) game.botTick(true);
+ assert.strictEqual(bot.phase,'idle','bot waits at destination with no match');
+ // radial menu: undiscovered mixable leaves a gap option
+ game.openRadialMenu(bot);
+ const options=game.radialMenuEl.children.filter(el=>el._classes.has('radial-option'));
+ assert.strictEqual(options.length,10+6+3,'three rings of options');
+ assert.ok(options.some(el=>el._classes.has('undiscovered')),'undiscovered options are gaps');
+ game.closeRadialMenu();
+ // radial menu stays on screen: corner bot clamps the centre inward
+ const cornerBot=game.addBot(0,0);
+ game.openRadialMenu(cornerBot);
+ assert.strictEqual(game.radialMenuEl.style.left,'192px','menu centre clamped from left edge');
+ assert.strictEqual(game.radialMenuEl.style.top,'192px','menu centre clamped from top edge');
+ assert.strictEqual(game.radialMenuEl.style.transform,'','no scaling on a wide screen');
+ game.closeRadialMenu();
+ // narrow phone: 368px menu scales to fit 360px with an 8px margin
+ ctx.window.innerWidth=360; ctx.window.innerHeight=780;
+ cornerBot.data.x=320; cornerBot.data.y=700;
+ game.openRadialMenu(cornerBot);
+ assert.strictEqual(game.radialMenuEl.style.left,'180px','menu centred on a 360px screen');
+ assert.strictEqual(game.radialMenuEl.style.top,'600px','menu centre clamped from bottom edge');
+ assert.strictEqual(game.radialMenuEl.style.transform,'scale(0.935)','menu scaled to fit phone width');
+ game.closeRadialMenu();
+ ctx.window.innerWidth=800; ctx.window.innerHeight=600;
+ game.removeBot(cornerBot);
+ // radial pause button: clears the program, drops carried shape,
+ // menu stays open; absent when there is no program
+ const pauseBot=game.addBot(300,300);
+ game.openRadialMenu(pauseBot);
+ assert.ok(!game.radialMenuEl.children.some(el=>el._classes.has('radial-pause')),
+   'no pause button without a program');
+ game.closeRadialMenu();
+ game.setBotProgram(pauseBot,{color:'red',sides:2,attributes:[],destX:600,destY:500});
+ const carried=game.spawnShape(300,300,'red',2,[],false);
+ pauseBot.carryingId=carried.id;
+ carried.element.style.transition='none'; // as botPickup leaves it
+ pauseBot.el.style.transform='rotate(18deg)'; // mid-move travel tilt
+ game.openRadialMenu(pauseBot);
+ assert.strictEqual(pauseBot.el.style.transform,'','menu opens on an upright bot');
+ pauseBot.el.style.transform='rotate(18deg)';
+ const pauseBtn=game.radialMenuEl.children.find(el=>el._classes.has('radial-pause'));
+ assert.ok(pauseBtn,'pause button shown for a programmed bot');
+ for(const f of pauseBtn.listeners.click) f({stopPropagation(){}});
+ assert.strictEqual(pauseBot.data.program,null,'pause clears the program');
+ assert.strictEqual(pauseBot.carryingId,null,'pause drops the carried shape');
+ assert.strictEqual(carried.element.style.transition,'','dropped shape regains its transition');
+ assert.strictEqual(pauseBot.el.style.transform,'','stopped bot sits upright, not frozen mid-tilt');
+ assert.ok(game.radialMenuEl,'menu stays open after pausing');
+ assert.ok(!game.radialMenuEl.children.some(el=>el._classes.has('radial-pause')),
+   'pause button gone once stopped');
+ game.closeRadialMenu();
+ // trashing a bot mid-carry likewise restores the shape it drops
+ pauseBot.carryingId=carried.id;
+ carried.element.style.transition='none';
+ game.removeBot(pauseBot);
+ // bot targeting uses live positions: flying shapes are skipped, a
+ // target that moved mid-fetch is not teleported into the bot's grip,
+ // and the forge shape is fetched from the wheel centre
+ game.reset();
+ const flyBot=game.addBot(300,300);
+ game.setBotProgram(flyBot,{color:'red',sides:2,attributes:['spawner'],destX:600,destY:500});
+ const flying=game.spawnShape(100,100,'red',2,['spawner'],false);
+ flying.element.classList.add('flying');
+ assert.strictEqual(game.botCandidates(flyBot).length,0,'flying shape is not a candidate');
+ flying.element.classList.remove('flying');
+ flying.setPosition(500,100); // settled elsewhere; save still says 100,100
+ const cands=game.botCandidates(flyBot);
+ assert.strictEqual(cands.length,1,'settled shape is a candidate');
+ assert.strictEqual(cands[0].x,500,'candidate uses live position, not saved launch point');
+ flyBot.targetId=flying.id;
+ game.botPickup(flyBot,true);
+ assert.strictEqual(flyBot.carryingId,null,'moved target is not teleported to the bot');
+ assert.strictEqual(flying.x,500,'moved target stays where it is');
+ game.state.hexSlot={color:'red',sides:2,attributes:['spawner']};
+ game.forge.btn.getBoundingClientRect=()=>({left:700,top:500,width:50,height:50});
+ const forgeCand=game.botCandidates(flyBot).find(c=>c.id==='forge');
+ assert.ok(forgeCand,'seated forge shape is a candidate');
+ assert.strictEqual(forgeCand.x,10,'forge shape fetched from wheel centre x');
+ assert.strictEqual(forgeCand.y,10,'forge shape fetched from wheel centre y');
+ delete game.forge.btn.getBoundingClientRect;
+ game.state.hexSlot=null;
+ game.removeBot(flyBot);
+ // instant (offline) launch resolves its flight synchronously, so
+ // catch-up ticks don't stack circles at the wheel centre
+ game.reset();
+ game.ejectFromForge({color:'red',sides:2,attributes:['spawner']},800,0,400,300,true);
+ const landed=game.state.shapes[0];
+ assert.ok(landed.x>500,'instant flight lands away from the launch point');
+ assert.strictEqual(landed.y,260,'instant flight keeps its line');
+ const landedShape=game.runtimeShapes.get(landed.id);
+ assert.ok(!landedShape.element.classList.contains('flying'),'instant flight is not left flying');
+ assert.strictEqual(landedShape.x,landed.x,'saved position matches landing spot');
+ assert.strictEqual(carried.element.style.transition,'','shape dropped by a trashed bot regains its transition');
+ // forge destination: bot delivers a hexagon, wheel auto-spins and
+ // launches the converted spawner circle
+ game.reset();
+ const fb=game.addBot(300,300);
+ game.spawnShape(100,100,'red',6,[],false);
+ game.setBotProgram(fb,{color:'red',sides:6,attributes:[],destX:50,destY:50,destType:'forge'});
+ for(let i=0;i<4;i++) game.botTick(true);
+ assert.strictEqual(game.state.hexSlot,null,'delivered hex converted and launched');
+ assert.ok(game.state.shapes.some(s=>s.color==='red'&&s.sides===2&&s.attributes.includes('spawner')),
+   'spawner circle launched from forge');
+ // auto-spin panel: opens to show the spin, closes again if it was
+ // closed before; stays open if the player already had it open
+ game.reset();
+ game.state.hexSlot={color:'red',sides:6,attributes:[]};
+ game.forge.render();
+ game.forge.overlay.classList.add('hidden');
+ game.forge.autoSpinLaunch(false);
+ assert.ok(!game.forge.overlay.classList.contains('hidden'),'auto-spin opens the panel');
+ await new Promise(r=>setTimeout(r,700));
+ assert.ok(game.forge.overlay.classList.contains('hidden'),'panel closes after auto-spin');
+ assert.strictEqual(game.state.hexSlot,null,'hex converted and launched');
+ game.state.hexSlot={color:'blue',sides:6,attributes:[]};
+ game.forge.render();
+ game.forge.overlay.classList.remove('hidden');
+ game.forge.autoSpinLaunch(false);
+ await new Promise(r=>setTimeout(r,700));
+ assert.ok(!game.forge.overlay.classList.contains('hidden'),'panel stays open if it was open');
+ game.forge.overlay.classList.add('hidden');
+ // forge busy: bot holds the hexagon and retries instead of dropping it
+ game.reset();
+ const wb=game.addBot(300,300);
+ game.state.hexSlot={color:'blue',sides:6,attributes:[]};
+ game.forge.render();
+ const whex=game.spawnShape(100,100,'red',6,[],false);
+ game.setBotProgram(wb,{color:'red',sides:6,attributes:[],destX:50,destY:50,destType:'forge'});
+ for(let i=0;i<4;i++) game.botTick(true);
+ assert.strictEqual(wb.phase,'wait','bot waits while forge is occupied');
+ assert.strictEqual(wb.carryingId,whex.id,'bot keeps holding the hexagon');
+ game.state.hexSlot=null; game.forge.render();
+ game.botTick(true);
+ assert.strictEqual(game.state.hexSlot,null,'held hex delivered once forge frees up');
+ assert.ok(game.state.shapes.some(s=>s.color==='red'&&s.sides===2&&s.attributes.includes('spawner')),
+   'held hex converted and launched');
+ // tapping the forge button while picking a destination selects the forge
+ game.reset();
+ const pb=game.addBot(300,300);
+ game.destinationPick={botId:pb.data.id,program:{color:'red',sides:6,attributes:[]}};
+ for(const f of byId['hexagon-btn'].listeners.click) f({stopPropagation(){}});
+ assert.strictEqual(pb.data.program.destType,'forge','forge button tap sets forge destination');
+ // offline: ticks step spawns and bots, capped
+ game.reset();
+ const ob=game.addBot(0,0);
+ game.spawnShape(100,100,'blue',2,[],false);
+ game.setBotProgram(ob,{color:'blue',sides:2,attributes:[],destX:600,destY:500});
+ game.state.lastActiveTime=Date.now()-60*60*1000; // an hour away
+ game.processOfflineSpawns();
+ assert.ok(game.state.shapes.some(s=>s.color==='blue'&&Math.abs(s.x-560)<1),
+   'offline bot delivered blue circle to destination');
+ // destination off-screen resets program on rehydrate
+ game.state.bots[0].program.destX=99999;
+ game.rehydrateBots();
+ assert.strictEqual(game.state.bots[0].program,null,'off-screen destination resets program');
+ // offline cap is 1 hour: two hours away steps 1200 ticks, no more
+ game.reset();
+ let offlineTicks=0;
+ const realTick=game.tick.bind(game);
+ game.tick=(instant)=>{offlineTicks++; realTick(instant);};
+ game.state.lastActiveTime=Date.now()-2*60*60*1000;
+ game.processOfflineSpawns();
+ game.tick=realTick;
+ assert.strictEqual(offlineTicks,1200,'offline processing capped at 1 hour of ticks');
+ game.reset();
 console.log('ALL TESTS PASSED');
 })().catch(e=>{console.error(e);process.exit(1);});

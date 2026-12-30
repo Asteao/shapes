@@ -13,8 +13,10 @@ the idea and the thinking around it before it evaporates.
     That settled the old "spawner hexagon in the forge" question, but
     moved it: completing the full hexagon should presumably be a
     moment of its own.
-  - Needs a design idea first. Whatever it is, it sits on top of the
-    edges being purely visual (see "Decided" below).
+  - Needs a design idea first. The three primary edges now have a
+    function (the bot formula, below); the secondaries are still
+    purely visual, and whatever completing all six does sits on top
+    of that.
 
 - [ ] **A downgrade mechanic.** (2026-12-23)
   - Some way to turn a shape back into a lower-sided shape.
@@ -43,7 +45,12 @@ keep getting re-raised.
 - **No way to close/retrieve from the forge with a hexagon in it is
   fine.** Pressing the pulsing button converting it is acceptable; not
   something to solve.
-- **Forge edges are purely visual.** Filling in an edge by forging a
-  spawner hexagon is a visual upgrade and a hint that colours can
-  mix — no mechanical function hangs off individual edges. (What
-  completing all six does is the open question above.)
+- **Forge edges: primaries are the bot formula, secondaries are
+  visual.** Filling in an edge by forging a spawner hexagon is a
+  visual upgrade and a hint that colours can mix. The three primary
+  edges additionally form a formula: with all three filled, feeding
+  a plain hexagon of each primary into the temporary slots and
+  spinning the wheel forges a bot shape (consuming the edges), which
+  can be programmed to fetch and move shapes. The secondary edges
+  have no mechanical function yet. (What completing all six does is
+  the open question above.)

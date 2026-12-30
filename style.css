@@ -107,7 +107,10 @@ p {
    in script.js; plain and spawner differ only in alpha. */
 .shape .shape-inner,
 .mini-shape .shape-inner,
-.preview-shape .shape-inner {
+.preview-shape .shape-inner,
+.radial-icon .shape-inner,
+.radial-centre-icon .shape-inner,
+.bot-target-icon .shape-inner {
     background: color-mix(in srgb, var(--shape-color) 60%, transparent);
     box-shadow: inset 0 0 20px color-mix(in srgb, var(--shape-color) 40%, transparent);
     border-color: color-mix(in srgb, var(--shape-color) 50%, transparent);
@@ -116,7 +119,10 @@ p {
 /* Spawner shapes carry a deeper colour than plain ones; the forge
    wheel morphs a plain hexagon's colour into this as it spins. */
 .shape.spawner .shape-inner,
-.preview-shape.spawner .shape-inner {
+.preview-shape.spawner .shape-inner,
+.radial-icon.spawner .shape-inner,
+.radial-centre-icon.spawner .shape-inner,
+.bot-target-icon.spawner .shape-inner {
     background: color-mix(in srgb, var(--shape-color) 85%, transparent);
     box-shadow: inset 0 0 20px color-mix(in srgb, var(--shape-color) 55%, transparent);
     border-color: color-mix(in srgb, var(--shape-color) 80%, transparent);
@@ -124,14 +130,20 @@ p {
 
 /* Mixable shapes carry a spiral over their colour */
 .shape.mixable .shape-inner::after,
-.preview-shape.mixable .shape-inner::after {
+.preview-shape.mixable .shape-inner::after,
+.radial-icon.mixable .shape-inner::after,
+.radial-centre-icon.mixable .shape-inner::after,
+.bot-target-icon.mixable .shape-inner::after {
     background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path d='M50.0 48.0L50.3 47.7L50.6 47.5L51.0 47.3L51.5 47.2L52.0 47.1L52.6 47.2L53.1 47.3L53.7 47.6L54.2 47.9L54.7 48.3L55.2 48.9L55.6 49.5L55.9 50.2L56.1 51.0L56.2 51.8L56.3 52.7L56.1 53.6L55.9 54.5L55.5 55.4L55.0 56.3L54.3 57.1L53.6 57.8L52.7 58.5L51.6 59.1L50.5 59.5L49.3 59.8L48.1 59.9L46.8 59.9L45.5 59.7L44.1 59.3L42.9 58.8L41.6 58.0L40.5 57.1L39.4 56.0L38.5 54.8L37.7 53.4L37.0 51.9L36.6 50.3L36.4 48.6L36.4 46.9L36.6 45.1L37.0 43.4L37.7 41.7L38.6 40.0L39.7 38.4L41.0 37.0L42.5 35.7L44.2 34.6L46.1 33.8L48.1 33.1L50.2 32.7L52.4 32.6L54.6 32.7L56.8 33.1L58.9 33.8L61.1 34.8L63.0 36.0L64.9 37.6L66.6 39.3L68.0 41.3L69.2 43.5L70.2 45.9L70.8 48.4L71.2 51.0L71.2 53.6L70.9 56.3L70.2 58.9L69.2 61.5L67.9 64.0L66.3 66.3L64.3 68.4L62.1 70.3L59.6 71.9L57.0 73.2L54.1 74.2L51.1 74.8L48.0 75.0L44.9 74.9L41.8 74.4L38.7 73.4L35.8 72.1L33.0 70.4L30.3 68.4L28.0 66.0L25.9 63.3L24.2 60.3L22.8 57.2L21.9 53.8L21.3 50.3L21.2 46.8L21.5 43.2L22.3 39.6L23.5 36.1L25.2 32.8L27.3 29.7L29.7 26.8L32.6 24.2L35.7 22.0L39.2 20.2L42.9 18.8L46.7 17.9L50.7 17.4L54.8 17.4L58.8 18.0L62.8 19.1L66.7 20.6L70.4 22.6L73.8 25.1L76.9 28.1L79.6 31.4L82.0 35.0L83.9 39.0L85.2 43.2L86.1 47.6L86.4 52.0L86.2 56.6L85.4 61.1L84.1 65.5L82.1 69.7L79.7 73.7L76.8 77.4L73.4 80.7L69.6 83.6L65.4 86.0L60.9 88.0L56.2 89.3L51.3 90.1L46.4 90.2L41.4 89.8L36.5 88.7L31.7 87.0L27.1 84.7L22.8 81.9L18.9 78.5L15.3 74.6L12.3 70.3L9.8 65.6L7.9 60.6L6.6 55.4L6.0 50.0' fill='none' stroke='rgba(255,255,255,0.35)' stroke-width='4.5' stroke-linecap='round'/></svg>");
     background-size: 100% 100%;
     background-repeat: no-repeat;
 }
 
 .shape.spawner,
-.preview-shape.spawner {
+.preview-shape.spawner,
+.radial-icon.spawner,
+.radial-centre-icon.spawner,
+.bot-target-icon.spawner {
     /* Apply filter to the container to avoid clipping by clip-path on inner */
     filter: drop-shadow(2px 0 0 black) drop-shadow(-2px 0 0 black) drop-shadow(0 2px 0 black) drop-shadow(0 -2px 0 black) drop-shadow(0 0 2px rgba(0, 0, 0, 0.5));
     transition: filter 0.5s ease-out;
@@ -712,4 +724,203 @@ p {
 #spawner-overlay .preview-shape,
 #spawner-overlay .preview-shape .shape-inner {
     transition: none;
+}
+
+/* Bot shapes: tri-coloured triangle outline, target icon inside */
+.bot-shape {
+    position: absolute;
+    width: 80px;
+    height: 80px;
+    cursor: grab;
+    touch-action: none;
+    z-index: 1200;
+    filter: drop-shadow(0 0 10px rgba(0, 0, 0, 0.5));
+    transition: transform 0.2s ease;
+}
+
+.bot-shape > svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.bot-target-icon {
+    position: absolute;
+    width: 26px;
+    height: 26px;
+    left: 50%;
+    top: 52%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+
+.bot-dest-marker {
+    position: absolute;
+    width: 80px;
+    height: 80px;
+    margin: -40px 0 0 -40px;
+    border: 2px dashed rgba(255, 255, 255, 0.8);
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 1100;
+    animation: bot-dest-pulse 0.6s ease-in-out infinite alternate;
+}
+
+@keyframes bot-dest-pulse {
+    from { opacity: 0.35; transform: scale(0.92); }
+    to { opacity: 0.9; transform: scale(1.05); }
+}
+
+/* Formula slot spilling over the forge wheel edge */
+.formula-lines {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.formula-lines > svg {
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.formula-slot {
+    /* Invisible drop target over each half-slot hanging over the
+       wheel edge; the drawing lives in .formula-lines. */
+    position: absolute;
+    width: 80px;
+    height: 80px;
+    pointer-events: auto;
+}
+
+/* Bot radial programming menu: three rings of trapezoidal segments
+   (attributes, colour, sides), one segment per option. */
+.radial-menu {
+    position: absolute;
+    width: 0;
+    height: 0;
+    z-index: 4000;
+}
+
+.radial-segments {
+    position: absolute;
+    width: 368px;
+    height: 368px;
+    margin: -184px 0 0 -184px;
+}
+
+.radial-segments > svg {
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.radial-segment {
+    cursor: pointer;
+    fill: rgba(52, 46, 102, 0.85);
+    stroke: rgba(255, 255, 255, 0.28);
+    stroke-width: 1.5;
+}
+
+.radial-segment.selected {
+    fill: rgba(120, 110, 200, 0.9);
+    stroke: rgba(255, 255, 255, 0.95);
+    stroke-width: 2.5;
+}
+
+.radial-segment.undiscovered {
+    cursor: default;
+    fill: rgba(52, 46, 102, 0.35);
+    stroke: rgba(255, 255, 255, 0.12);
+    stroke-dasharray: 4 4;
+}
+
+.radial-option,
+.radial-centre {
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    margin: -22px 0 0 -22px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 0;
+    touch-action: none;
+}
+
+.radial-option {
+    pointer-events: none;
+}
+
+.radial-option.undiscovered {
+    opacity: 0.18;
+    cursor: default;
+}
+
+.radial-icon {
+    width: 28px;
+    height: 28px;
+    position: relative;
+    pointer-events: none;
+}
+
+.radial-centre {
+    width: 64px;
+    height: 64px;
+    margin: -32px 0 0 -32px;
+    left: 0;
+    top: 0;
+    border: 2px solid rgba(255, 255, 255, 0.7);
+    background: rgba(52, 46, 102, 0.92);
+    animation: bot-dest-pulse 0.6s ease-in-out infinite alternate;
+}
+
+.radial-centre-icon {
+    width: 44px;
+    height: 44px;
+    position: relative;
+    pointer-events: none;
+}
+
+/* Stop button sitting just outside the menu's top-right rim
+   (centre on the diagonal at radius ~209, so its edge clears the
+   184px outer ring while staying inside the menu's bounding box,
+   which keeps the phone fit maths unchanged). */
+.radial-pause {
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    margin: -22px 0 0 -22px;
+    left: 148px;
+    top: -148px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.7);
+    background: rgba(52, 46, 102, 0.92);
+    cursor: pointer;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 0;
+    touch-action: none;
+}
+
+.formula-slot.fed {
+    cursor: grab;
+    touch-action: none;
+}
+
+.formula-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.formula-layer .formula-slot {
+    pointer-events: auto;
 }

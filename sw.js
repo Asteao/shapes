@@ -1,6 +1,6 @@
 // Shapes service worker: cache the app shell so the game launches and
 // plays offline once added to the home screen.
-const CACHE = 'shapes-v15';
+const CACHE = 'shapes-v24';
 const APP_SHELL = [
     '.',
     'index.html',
