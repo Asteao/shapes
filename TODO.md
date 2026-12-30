@@ -50,6 +50,45 @@ the idea and the thinking around it before it evaporates.
     what each combination costs (edges consumed? plain hexagons of
     each colour fed, like the bot?).
 
+- [ ] **Storage containers.** (2026-12-30)
+  - A place to put shapes that don't count toward the page total.
+    The container is a mix-free zone: shapes inside never merge up,
+    so a bot programmed to deliver a particular kind of shape to
+    the container banks them safely instead of them combining into
+    higher shapes.
+  - What it would solve: saving up is currently punished twice —
+    intermediates count against the 64 cap (mixable saving in
+    three colours needs ~102 intermediates, so it clogs
+    structurally), and buffered shapes merge into kinds nobody
+    fetches (plain hexagons becoming heptagons is what deadlocks
+    the unattended 6-bot setup after ~5 h). Storage fixes both.
+  - The tension: board-cap clogging and unclogging by hand are
+    currently part of the game (2026-12-30), and unlimited
+    mix-free storage removes that pressure entirely. Capacity
+    limits, a late unlock, or one container per kind would keep
+    some of it.
+  - Open questions: how is it unlocked (a forge formula?), how
+    much does it hold, one container or several, how do shapes
+    come back out (drag out one at a time? bot destination and
+    source?), and does a bot fetch from storage?
+  - Not sure yet if it's useful or a good idea — just an idea for
+    now.
+
+- [ ] **Tasks / orders.** (2026-12-30)
+  - Tasks ask for a random set of shapes/colours (a couple to a
+    few dozen), consumed when fulfilled, rewarding small upgrades
+    or points.
+  - Could be useful as very-late-game content, especially with
+    higher-level colours (white/black/metals) or prestige
+    attributes giving shapes a sink once progression runs out.
+  - The reservation: it feels a bit cheap. Tasks are too direct in
+    giving the player a goal; everything built so far incentivises
+    exploring the game's content, with mechanics tightly
+    integrated and no labels. An external checklist cuts against
+    that. If it happens, it would need to be diegetic (the forge
+    asking? shapes being fed somewhere in-world) rather than a
+    quest log.
+
 - [ ] **A downgrade mechanic.** (2026-12-23)
   - Some way to turn a shape back into a lower-sided shape.
   - One idea: modify the spawner slot behaviour so a plain shape stocked
