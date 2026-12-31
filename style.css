@@ -139,6 +139,7 @@ p {
 .shape .shape-inner,
 .mini-shape .shape-inner,
 .preview-shape .shape-inner,
+.bank-shape .shape-inner,
 .radial-icon .shape-inner,
 .radial-centre-icon .shape-inner,
 .bot-target-icon .shape-inner,
@@ -152,6 +153,7 @@ p {
    wheel morphs a plain hexagon's colour into this as it spins. */
 .shape.spawner .shape-inner,
 .preview-shape.spawner .shape-inner,
+.bank-shape.spawner .shape-inner,
 .radial-icon.spawner .shape-inner,
 .radial-centre-icon.spawner .shape-inner,
 .bot-target-icon.spawner .shape-inner,
@@ -164,6 +166,7 @@ p {
 /* Mixable shapes carry a spiral over their colour */
 .shape.mixable .shape-inner::after,
 .preview-shape.mixable .shape-inner::after,
+.bank-shape.mixable .shape-inner::after,
 .radial-icon.mixable .shape-inner::after,
 .radial-centre-icon.mixable .shape-inner::after,
 .bot-target-icon.mixable .shape-inner::after,
@@ -174,6 +177,7 @@ p {
 }
 
 .preview-shape.spawner,
+.bank-shape.spawner,
 .radial-icon.spawner,
 .radial-centre-icon.spawner,
 .bot-target-icon.spawner,
@@ -198,6 +202,7 @@ p {
    deliberately skip backdrop-filter: at burst counts it dominates
    frame time on a phone GPU. */
 .preview-shape .shape-inner,
+.bank-shape .shape-inner,
 .mini-shape .shape-inner,
 .radial-icon .shape-inner,
 .radial-centre-icon .shape-inner,
@@ -344,18 +349,19 @@ p {
     -webkit-backdrop-filter: blur(10px);
     box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
     z-index: 2001;
-
     transform-origin: bottom right;
     transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
     pointer-events: auto;
-
-    display: flex;
-    flex-direction: row;
-    gap: 8px;
+    /* One grid for tabs, stat columns and bank slots: each
+       colour column grows to its widest number, and its bank
+       slot shares the column so they stay lined up. */
+    display: grid;
+    grid-auto-columns: minmax(38px, max-content);
+    column-gap: 8px;
+    row-gap: 10px;
     max-height: 80vh;
     max-width: 92vw;
     overflow-y: auto;
-    overflow-x: auto;
 }
 
 #stats-overlay.hidden {
@@ -365,14 +371,60 @@ p {
     pointer-events: none;
 }
 
+.stats-tabs {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.stats-tab-row {
+    display: flex;
+    gap: 6px;
+}
+
+.stats-tab-row .stats-tab {
+    flex: 1;
+    min-height: 30px;
+}
+
+.stats-tab svg {
+    display: block;
+}
+
+.stats-tab {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--glass-border);
+    border-radius: 8px;
+    color: var(--text-color);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    cursor: pointer;
+    opacity: 0.65;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.stats-tab.selected {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.22);
+    border-color: rgba(255, 255, 255, 0.55);
+}
+
+.stats-attr-tab {
+    padding: 5px 7px;
+}
+
 .stat-column {
     display: flex;
     flex-direction: column-reverse;
     /* Bottom: Lowest Sides, Top: Highest Sides */
     gap: 6px;
-    /* Six columns have to fit a phone: size to content and never
-       shrink, or the mini shapes squash into ovals. */
-    flex: none;
+    min-width: 38px;
 }
 
 .stat-item {
@@ -381,6 +433,7 @@ p {
     gap: 5px;
     font-size: 0.85rem;
     font-weight: 700;
+    white-space: nowrap;
 }
 
 .mini-shape {
@@ -1077,4 +1130,39 @@ p {
     width: 100%;
     height: 100%;
     overflow: visible;
+}
+
+/* Shape bank: a row at the bottom of the stats panel, one slot
+   per seen colour lined up with its column. A slot stores a
+   single shape of that colour, out of reach of bots. */
+.bank-slot {
+    justify-self: center;
+    width: 38px;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+}
+
+.bank-slot.empty {
+    border: 1.5px dashed color-mix(in srgb, var(--slot-color) 55%, transparent);
+    background: color-mix(in srgb, var(--slot-color) 8%, transparent);
+    box-sizing: border-box;
+}
+
+.bank-slot.drop-hover {
+    border-color: rgba(255, 255, 255, 0.95);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45);
+}
+
+.bank-shape {
+    width: 32px;
+    height: 32px;
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    touch-action: none;
+    cursor: grab;
 }

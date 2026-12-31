@@ -49,7 +49,7 @@ const game=ctx.__game;
    {id:'dup',x:3,y:4,color:'blue',sides:6,attributes:['spawner']},
    {id:'e1',x:5,y:6,color:'red',sides:2,attributes:[]},
    {id:'e2',x:7,y:8,color:'yellow',sides:2,attributes:[]}],
-  stats:{green:{2:5},yellow:{2:1}},lastActiveTime:1000,
+  stats:{'green|2|':5,'yellow|2|':1},lastActiveTime:1000,
   rngSlots:[{color:'green',sides:2,attributes:['spawner']},null,null],
   hexSlot:{color:'red',sides:6,attributes:[]},trashSlot:null});
  const before=Date.now();
@@ -57,7 +57,7 @@ const game=ctx.__game;
  assert.strictEqual(imported.shapes.length,4);
  assert.strictEqual(new Set(imported.shapes.map(s=>s.id)).size,4,'ids re-keyed');
  assert.strictEqual(imported.shapes[0].color,'green','green stays green');
- assert.strictEqual(imported.stats.green[2],5);
+ assert.strictEqual(imported.stats['green|2|'],5);
  assert.strictEqual(imported.rngSlots.length,3);
  assert.ok(imported.lastActiveTime>=before,'no offline-spawn debt');
  const stateRef=game.state;
@@ -169,9 +169,38 @@ const game=ctx.__game;
  // green is just a colour now: no migration
  const g=await game.prepareImport(JSON.stringify({shapes:[{id:'g',x:1,y:1,color:'green',sides:2,attributes:[]}]}));
  assert.strictEqual(g.shapes[0].color,'green','green stays green');
- // stats show six colours
+ // stats and bank slots show only seen colours; Now counts the
+ // board, Total is cumulative, attributes are separate pages
+ game.reset();
+ const statCols=()=>game.counter.overlay.children
+   .filter(el=>el._classes.has('stat-column'));
  game.counter.renderStats();
- assert.strictEqual(game.counter.overlay.children.length,6,'six stat columns');
+ assert.strictEqual(statCols().length,3,'three primary stat columns');
+ assert.strictEqual(Object.keys(game.counter.bankSlotEls).length,3,
+   'three primary bank slots');
+ game.state.recordSeen({color:'green',sides:2,attributes:[]});
+ game.counter.renderStats();
+ assert.strictEqual(statCols().length,4,'seen secondary colour gets a column');
+ assert.ok(game.counter.bankSlotEls.green,'seen colour gets a bank slot');
+ game.reset();
+ game.spawnShape(100,100,'red',2,[],false);
+ game.spawnShape(220,100,'red',2,[],false);
+ game.spawnShape(340,100,'red',6,['spawner'],false);
+ game.counter.statsView='now'; game.counter.statsAttr='';
+ assert.strictEqual(game.counter.statsCounts().get('red').get(2),2,
+   'Now counts plain board shapes');
+ assert.strictEqual(game.counter.statsCounts().get('red').get(6),undefined,
+   'Now plain page excludes spawner shapes');
+ game.counter.statsAttr='spawner';
+ assert.strictEqual(game.counter.statsCounts().get('red').get(6),1,
+   'spawner page counts spawner shapes');
+ game.counter.statsView='total';
+ assert.strictEqual(game.counter.statsCounts().get('red').get(6),1,
+   'Total counts cumulative spawner shapes by attribute');
+ assert.strictEqual(game.state.stats['red|2|'],2,'cumulative plain key');
+ assert.strictEqual(game.state.stats['red|6|spawner'],1,
+   'cumulative spawner key');
+ game.counter.statsView='now'; game.counter.statsAttr='';
  game.reset();
  // --- forge wheel ---
  const wheelEvent=(x,y,ts)=>({clientX:x,clientY:y,pointerId:7,timeStamp:ts,stopPropagation(){}});
@@ -677,6 +706,59 @@ const game=ctx.__game;
  assert.strictEqual(ctx.__shadowCtxs[1].shadowBlur,4,'spawner shadow blur scaled');
  assert.strictEqual(ctx.__shadowCtxs[1].lineWidth,6,'spawner outline 1px thicker');
  ctx.document.createElement=realCreate;
+ // shape bank: one slot per colour under the stats columns,
+ // storing a single shape of that colour, out of reach of bots
  game.reset();
+ const bankHex=game.spawnShape(300,300,'red',6,['spawner','mixable'],false);
+ assert.strictEqual(game.counter.bankEligible(bankHex,'red'),true,
+   'matching colour can bank');
+ assert.strictEqual(game.counter.bankEligible(bankHex,'blue'),false,
+   'wrong colour cannot bank');
+ assert.strictEqual(game.counter.depositBank(bankHex,'red'),true,'deposited');
+ game.removeShape(bankHex);
+ assert.deepStrictEqual([...game.state.shapeBank.red.attributes],
+   ['spawner','mixable'],'bank preserves attributes exactly');
+ const bankHex2=game.spawnShape(300,300,'red',6,['spawner'],false);
+ assert.strictEqual(game.counter.depositBank(bankHex2,'red'),false,
+   'occupied slot refuses');
+ game.removeShape(bankHex2);
+ const anyShape=game.spawnShape(300,300,'blue',9,[],false);
+ assert.strictEqual(game.counter.depositBank(anyShape,'blue'),true,
+   'any shape of the colour stores');
+ game.removeShape(anyShape);
+ assert.strictEqual(game.state.shapeBank.blue.sides,9,'stored shape kept');
+ assert.strictEqual(game.totalShapes(),game.state.shapes.length,
+   'stored shapes do not count toward the cap');
+ const bankBot=game.addBot(600,100);
+ game.setBotProgram(bankBot,{color:'red',sides:6,
+   attributes:['spawner','mixable'],destX:0,destY:0});
+ assert.strictEqual(game.botCandidates(bankBot).length,0,
+   'bots cannot fetch from the bank');
+ // extraction and cancel returns it to the bank
+ game.onBankShapeDown('red',{clientX:50,clientY:10,pointerId:7,isPrimary:true});
+ assert.ok(game.pendingExtraction,'bank extraction pending');
+ game.beginExtraction({clientX:200,clientY:200,pointerId:7});
+ assert.ok(game.draggedShape&&game.draggedShape.sides===6,'stored shape dragged out');
+ assert.strictEqual(game.state.shapeBank.red,undefined,'bank slot emptied');
+ game.cancelDrag();
+ assert.ok(game.state.shapeBank.red,'cancelled drag returns shape to bank');
+ // bank survives export/import; damaged bank rejected; the
+ // forge-edge bank's save key migrates
+ const bankImp=await game.prepareImport(JSON.stringify({shapes:[],
+   shapeBank:{red:{color:'red',sides:6,attributes:['spawner']},
+              green:{color:'green',sides:3,attributes:[]}}}));
+ assert.ok(bankImp.shapeBank.red&&bankImp.shapeBank.green,'bank imported');
+ const migrated=await game.prepareImport(JSON.stringify({shapes:[],
+   hexBank:{red:{color:'red',sides:6,attributes:['spawner']}}}));
+ assert.ok(migrated.shapeBank.red,'old hexBank key migrates');
+ await assert.rejects(()=>game.prepareImport(JSON.stringify({shapes:[],
+   shapeBank:{red:{color:'blue',sides:6,attributes:[]}}})),/shape bank/);
+ // a hungry shape mid-burst-cooldown (empty menu) survives import
+ const hungryImp=await game.prepareImport(JSON.stringify({shapes:[],
+   hungry:{x:10,y:10,angle:0,menu:[],index:0,pendingBurst:null,cooldown:8}}));
+ assert.ok(hungryImp.hungry,'empty-menu hungry shape preserved');
+ assert.strictEqual(hungryImp.hungry.cooldown,8,'cooldown preserved');
+ game.reset();
+ assert.deepStrictEqual({...game.state.shapeBank},{},'reset clears the bank');
 console.log('ALL TESTS PASSED');
 })().catch(e=>{console.error(e);process.exit(1);});

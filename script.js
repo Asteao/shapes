@@ -98,16 +98,37 @@ function isPointInElement(el, x, y) {
     return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
 }
 
+// Cumulative stats are a flat map: 'color|sides|attrKey' -> count.
+// Anything else (including the old nested format) is dropped.
+function normalizeStats(stats) {
+    const out = {};
+    if (!stats || typeof stats !== 'object' || Array.isArray(stats)) {
+        return out;
+    }
+    Object.entries(stats).forEach(([key, count]) => {
+        const [color, sides, attrs] = key.split('|');
+        if (COLOR_WHEEL.includes(color) &&
+            Number.isInteger(Number(sides)) &&
+            Number(sides) >= 2 && Number(sides) <= 11 &&
+            typeof attrs === 'string' &&
+            Number.isFinite(count) && count >= 0) {
+            out[key] = count;
+        }
+    });
+    return out;
+}
+
 class GameState {
     constructor() {
         this.shapes = []; // array of plain objects
-        this.stats = {};  // existing stats structure
+        this.stats = {};  // cumulative: 'color|sides|attrKey' -> count
         this.lastActiveTime = null;
         this.rngSlots = this.getDefaultSlots();
         this.hexSlot = null;
         this.trashSlot = null;
         this.forgeEdges = []; // colours whose forge edge is filled in
         this.formulaFed = []; // plain hexagons fed into the formula slot
+        this.shapeBank = {}; // colour -> one stored shape, safe from bots
         this.botInForge = null; // id of a freshly forged bot sitting in the wheel centre
         this.bots = []; // {id, x, y, program: {color, sides, attributes, destX, destY, destType?} | null}
         this.botsCrafted = 0; // total bots ever forged (hungry shape origin)
@@ -118,7 +139,7 @@ class GameState {
         this.bursts = 0; // hungry-shape menus completed
         // What the player has experienced, for the bot radial menu:
         // undiscovered colours/sides/attributes leave gaps in the rings.
-        this.seen = { colors: [...PRIMARY_COLORS], sides: [2], attributes: ['spawner'] };
+        this.seen = { colors: [...PRIMARY_COLORS], sides: [2], attributes: ['spawner'], attrKeys: ['', 'spawner'] };
     }
 
     recordSeen(shapeData) {
@@ -127,6 +148,8 @@ class GameState {
         (shapeData.attributes || []).forEach(a => {
             if (!this.seen.attributes.includes(a)) this.seen.attributes.push(a);
         });
+        const key = attrKey(shapeData.attributes);
+        if (!this.seen.attrKeys.includes(key)) this.seen.attrKeys.push(key);
     }
 
     getDefaultSlots() {
@@ -139,9 +162,9 @@ class GameState {
 
     recordSpawn(shapeData) {
         this.recordSeen(shapeData);
-        const { color, sides } = shapeData;
-        if (!this.stats[color]) this.stats[color] = {};
-        this.stats[color][sides] = (this.stats[color][sides] || 0) + 1;
+        const key = `${shapeData.color}|${shapeData.sides}|` +
+            attrKey(shapeData.attributes);
+        this.stats[key] = (this.stats[key] || 0) + 1;
     }
 
     reset() {
@@ -153,12 +176,13 @@ class GameState {
         this.trashSlot = null;
         this.forgeEdges = [];
         this.formulaFed = [];
+        this.shapeBank = {};
         this.bots = [];
         this.botInForge = null;
         this.botsCrafted = 0;
         this.hungry = null;
         this.bursts = 0;
-        this.seen = { colors: [...PRIMARY_COLORS], sides: [2], attributes: ['spawner'] };
+        this.seen = { colors: [...PRIMARY_COLORS], sides: [2], attributes: ['spawner'], attrKeys: ['', 'spawner'] };
     }
 
     toJSON() {
@@ -171,6 +195,7 @@ class GameState {
             trashSlot: this.trashSlot,
             forgeEdges: this.forgeEdges,
             formulaFed: this.formulaFed,
+            shapeBank: this.shapeBank,
             bots: this.bots,
             botInForge: this.botInForge,
             botsCrafted: this.botsCrafted,
@@ -183,7 +208,7 @@ class GameState {
     static fromJSON(data) {
         const state = new GameState();
         state.shapes = data.shapes ?? [];
-        state.stats = data.stats ?? {};
+        state.stats = normalizeStats(data.stats);
         state.lastActiveTime = data.lastActiveTime ?? null;
         state.rngSlots = data.rngSlots ?? state.getDefaultSlots();
         state.hexSlot = data.hexSlot ?? null;
@@ -194,6 +219,21 @@ class GameState {
         state.formulaFed = Array.isArray(data.formulaFed)
             ? [...new Set(data.formulaFed.filter(c => BOT_FORMULA_COLORS.includes(c)))]
             : [];
+        state.shapeBank = {};
+        const rawBank = data.shapeBank ?? data.hexBank;
+        if (rawBank && typeof rawBank === 'object') {
+            COLOR_WHEEL.forEach(c => {
+                const d = rawBank[c];
+                if (d && d.color === c && Number.isInteger(d.sides) &&
+                    d.sides >= 2 && d.sides <= 11 &&
+                    Array.isArray(d.attributes)) {
+                    state.shapeBank[c] = {
+                        color: c, sides: d.sides,
+                        attributes: [...d.attributes]
+                    };
+                }
+            });
+        }
         state.bots = Array.isArray(data.bots) ? data.bots.slice(0, BOT_LIMIT) : [];
         state.botInForge = state.bots.some(b => b.id === data.botInForge)
             ? data.botInForge : null;
@@ -203,7 +243,7 @@ class GameState {
             ? data.bursts : 0;
         state.hungry = (data.hungry && typeof data.hungry === 'object' &&
             Number.isFinite(data.hungry.x) && Number.isFinite(data.hungry.y) &&
-            Array.isArray(data.hungry.menu) && data.hungry.menu.length)
+            Array.isArray(data.hungry.menu))
             ? data.hungry : null;
         if (data.seen && typeof data.seen === 'object') {
             const seen = data.seen;
@@ -213,7 +253,10 @@ class GameState {
                 sides: Array.isArray(seen.sides)
                     ? seen.sides.filter(n => Number.isInteger(n) && n >= 2 && n <= 12) : [2],
                 attributes: Array.isArray(seen.attributes)
-                    ? seen.attributes.filter(a => typeof a === 'string') : ['spawner']
+                    ? seen.attributes.filter(a => typeof a === 'string') : ['spawner'],
+                attrKeys: Array.isArray(seen.attrKeys)
+                    ? seen.attrKeys.filter(k => typeof k === 'string')
+                    : ['', 'spawner']
             };
         }
         // Anything already in the save has been experienced, even if
@@ -221,6 +264,7 @@ class GameState {
         state.shapes.forEach(d => state.recordSeen(d));
         state.rngSlots.forEach(d => { if (d) state.recordSeen(d); });
         if (state.hexSlot) state.recordSeen(state.hexSlot);
+        Object.values(state.shapeBank).forEach(d => state.recordSeen(d));
         state.forgeEdges.forEach(c => state.recordSeen({ color: c, sides: 6, attributes: ['spawner'] }));
         return state;
     }
@@ -316,9 +360,8 @@ function parseImportedState(text) {
     });
     const stats = data.stats ?? {};
     if (!stats || typeof stats !== 'object' || Array.isArray(stats) ||
-        !Object.values(stats).every(bySides => bySides && typeof bySides === 'object' &&
-            !Array.isArray(bySides) &&
-            Object.values(bySides).every(n => Number.isFinite(n) && n >= 0))) {
+        !Object.values(stats).every(n =>
+            Number.isFinite(n) && n >= 0)) {
         throw new Error('That save has damaged stats.');
     }
     const rngSlots = data.rngSlots ?? [];
@@ -343,6 +386,15 @@ function parseImportedState(text) {
     if (!Array.isArray(formulaFed) ||
         !formulaFed.every(c => BOT_FORMULA_COLORS.includes(c))) {
         throw new Error('That save has a damaged formula slot.');
+    }
+    const shapeBank = data.shapeBank ?? data.hexBank ?? {};
+    if (!shapeBank || typeof shapeBank !== 'object' ||
+        Array.isArray(shapeBank) ||
+        !Object.entries(shapeBank).every(([c, d]) => {
+            const v = validateShapeData(d, false);
+            return COLOR_WHEEL.includes(c) && v && v.color === c;
+        })) {
+        throw new Error('That save has a damaged shape bank.');
     }
     const rawBots = data.bots ?? [];
     if (!Array.isArray(rawBots) || rawBots.length > BOT_LIMIT) {
@@ -389,7 +441,7 @@ function parseImportedState(text) {
     }
     const state = GameState.fromJSON({
         shapes,
-        stats: JSON.parse(JSON.stringify(stats)),
+        stats: normalizeStats(stats),
         // Importing is not time away from the game: no offline spawns
         // for however long the save sat in a note somewhere.
         lastActiveTime: Date.now(),
@@ -398,6 +450,7 @@ function parseImportedState(text) {
         trashSlot,
         forgeEdges,
         formulaFed,
+        shapeBank,
         bots,
         botInForge: data.botInForge,
         botsCrafted: data.botsCrafted,
@@ -612,6 +665,10 @@ class ShapeCounter {
         this.state = gameState;
         this.element = document.getElementById('shape-counter');
         this.overlay = document.getElementById('stats-overlay');
+        this.btn = this.element; // refused-drop settling anchor
+        this.bankSlotEls = {};
+        this.statsView = 'now'; // 'now' | 'total'
+        this.statsAttr = ''; // attrKey page
 
         this.element.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -640,39 +697,191 @@ class ShapeCounter {
         }
     }
 
-    renderStats() {
-        this.overlay.innerHTML = '';
+    // The shape bank: a row at the bottom of the stats panel,
+    // one slot per seen colour lined up with its stats column.
+    // A slot stores a
+    // single shape of that colour, out of reach of bots and
+    // merging — a safe place for the last hexagon source.
+    // Manual only: bots neither deposit nor fetch here.
+    bankEligible(shape, color) {
+        return shape && shape.color === color &&
+            !this.state.shapeBank[color];
+    }
 
-        COLOR_WHEEL.forEach(color => {
+    bankDropAt(x, y) {
+        if (!this.overlay ||
+            this.overlay.classList.contains('hidden')) return null;
+        for (const color of COLOR_WHEEL) {
+            const el = this.bankSlotEls[color];
+            if (el && isPointInElement(el, x, y)) return color;
+        }
+        return null;
+    }
+
+    depositBank(shape, color) {
+        if (!this.bankEligible(shape, color)) return false;
+        this.state.shapeBank[color] = slotDataOf(shape);
+        saveState(this.state);
+        this.renderStats();
+        return true;
+    }
+
+    seenColors() {
+        return COLOR_WHEEL.filter(c => this.state.seen.colors.includes(c));
+    }
+
+    renderBank() {
+        this.bankSlotEls = {};
+        this.seenColors().forEach((color, i) => {
+            const slot = document.createElement('div');
+            slot.classList.add('bank-slot');
+            slot.dataset.color = color;
+            slot.style.gridColumn = String(i + 1);
+            slot.style.gridRow = '3';
+            const stored = this.state.shapeBank[color];
+            if (stored) {
+                const mini = createShapeElement(stored, 'bank-shape');
+                mini.addEventListener('pointerdown', (e) => {
+                    e.stopPropagation();
+                    if (this.onBankShapeDown) {
+                        this.onBankShapeDown(color, e);
+                    }
+                });
+                slot.appendChild(mini);
+            } else {
+                slot.classList.add('empty');
+                slot.style.setProperty('--slot-color', COLOR_HEX[color]);
+            }
+            this.overlay.appendChild(slot);
+            this.bankSlotEls[color] = slot;
+        });
+    }
+
+    // Attribute pages the player has encountered, plain first.
+    attrPages() {
+        const order = ['', 'spawner', 'mixable', 'mixable+spawner'];
+        return order.filter(k => k === '' ||
+            this.state.seen.attrKeys.includes(k));
+    }
+
+    // Counts for the selected view + attribute page:
+    // Map colour -> Map sides -> count.
+    statsCounts() {
+        const out = new Map();
+        const add = (color, sides, n) => {
+            if (!out.has(color)) out.set(color, new Map());
+            const bySides = out.get(color);
+            bySides.set(sides, (bySides.get(sides) || 0) + n);
+        };
+        if (this.statsView === 'now') {
+            const shapes = [...this.state.shapes];
+            if (this.state.hexSlot) shapes.push(this.state.hexSlot);
+            shapes.forEach(d => {
+                if (attrKey(d.attributes) === this.statsAttr) {
+                    add(d.color, d.sides, 1);
+                }
+            });
+        } else {
+            Object.entries(this.state.stats).forEach(([key, count]) => {
+                const [color, sides, attrs] = key.split('|');
+                if (attrs === this.statsAttr && count > 0) {
+                    add(color, Number(sides), count);
+                }
+            });
+        }
+        return out;
+    }
+
+    renderStatsTabs() {
+        const header = document.createElement('div');
+        header.classList.add('stats-tabs');
+        const viewRow = document.createElement('div');
+        viewRow.classList.add('stats-tab-row');
+        header.appendChild(viewRow);
+        const viewIcons = {
+            // Clock: what is on the board right now.
+            now: '<svg viewBox="0 0 24 24" width="18" height="18" ' +
+                'fill="none" stroke="currentColor" stroke-width="2" ' +
+                'stroke-linecap="round"><circle cx="12" cy="12" r="9"/>' +
+                '<path d="M12 7v5l3 2"/></svg>',
+            // Ledger: cumulative totals.
+            total: '<svg viewBox="0 0 24 24" width="18" height="18" ' +
+                'fill="none" stroke="currentColor" stroke-width="2" ' +
+                'stroke-linecap="round"><path d="M5 4h13a1 1 0 0 1 1 1v15H6a1 1 0 0 1-1-1z"/>' +
+                '<path d="M5 16a1 1 0 0 1 1-1h13"/><path d="M9 8h6"/></svg>',
+        };
+        [['now', 'Now'], ['total', 'Total']].forEach(([view, label]) => {
+            const btn = document.createElement('button');
+            btn.classList.add('stats-tab');
+            if (this.statsView === view) btn.classList.add('selected');
+            btn.innerHTML = viewIcons[view];
+            btn.title = label;
+            btn.setAttribute('aria-label', label);
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.statsView = view;
+                this.renderStats();
+            });
+            viewRow.appendChild(btn);
+        });
+        const attrRow = document.createElement('div');
+        attrRow.classList.add('stats-tab-row');
+        header.appendChild(attrRow);
+        this.attrPages().forEach(key => {
+            const btn = document.createElement('button');
+            btn.classList.add('stats-tab', 'stats-attr-tab');
+            if (this.statsAttr === key) btn.classList.add('selected');
+            btn.appendChild(createShapeElement(
+                { color: 'red', sides: 6,
+                  attributes: key ? key.split('+') : [] },
+                'mini-shape'));
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.statsAttr = key;
+                this.renderStats();
+            });
+            attrRow.appendChild(btn);
+        });
+        return header;
+    }
+
+    renderStats() {
+        if (!this.attrPages().includes(this.statsAttr)) {
+            this.statsAttr = '';
+        }
+        this.overlay.innerHTML = '';
+        this.overlay.appendChild(this.renderStatsTabs());
+        const counts = this.statsCounts();
+        const attrs = this.statsAttr ? this.statsAttr.split('+') : [];
+
+        this.seenColors().forEach((color, i) => {
             const colDiv = document.createElement('div');
             colDiv.classList.add('stat-column');
-
-            const colorStats = this.state.stats[color] || {};
-            const sides = Object.keys(colorStats).map(Number).sort((a, b) => a - b);
-
-            sides.forEach(nSides => {
-                const count = colorStats[nSides];
+            colDiv.style.gridColumn = String(i + 1);
+            colDiv.style.gridRow = '2';
+            const bySides = counts.get(color) || new Map();
+            [...bySides.keys()].sort((a, b) => a - b).forEach(nSides => {
                 const item = document.createElement('div');
                 item.classList.add('stat-item');
-
                 const val = document.createElement('span');
-                val.textContent = count;
-
-                const shapeDiv = createShapeElement(
-                    { color, sides: nSides, attributes: [] }, 'mini-shape');
-                item.appendChild(shapeDiv);
+                val.textContent = bySides.get(nSides);
+                item.appendChild(createShapeElement(
+                    { color, sides: nSides, attributes: attrs },
+                    'mini-shape'));
                 item.appendChild(val);
-
                 colDiv.appendChild(item);
             });
-
             this.overlay.appendChild(colDiv);
         });
 
-        // Hungry-shape bursts, once the player has met it.
-        if (this.state.hungry || this.state.bursts > 0) {
+        // Hungry-shape bursts are cumulative, so they live on the
+        // Total view, once the player has met it.
+        if (this.statsView === 'total' &&
+            (this.state.hungry || this.state.bursts > 0)) {
             const colDiv = document.createElement('div');
             colDiv.classList.add('stat-column');
+            colDiv.style.gridColumn = String(this.seenColors().length + 1);
+            colDiv.style.gridRow = '2';
             const item = document.createElement('div');
             item.classList.add('stat-item');
             const star = document.createElement('div');
@@ -685,6 +894,7 @@ class ShapeCounter {
             colDiv.appendChild(item);
             this.overlay.appendChild(colDiv);
         }
+        this.renderBank();
     }
 }
 
@@ -1637,6 +1847,7 @@ class Game {
             () => this.refreshCounter(),
             (cx, cy) => this.forgeBotResult(cx, cy));
         this.forge.onFormulaShapeDown = (color, e) => this.onFormulaShapeDown(color, e);
+        this.counter.onBankShapeDown = (color, e) => this.onBankShapeDown(color, e);
         this.forge.onPickDestination = () => this.pickForgeDestination();
         this.forge.onRender = () => this.syncForgeBot();
         this.trashUI = new TrashUI(this.state, (e) => this.onTrashShapeDown(e));
@@ -2985,6 +3196,17 @@ class Game {
         };
     }
 
+    onBankShapeDown(color, e) {
+        if (this.pickForgeDestination()) return;
+        this.recoverStaleDrag(e);
+        if (this.draggedShape || this.pendingExtraction) return;
+        if (!this.state.shapeBank[color]) return;
+        this.pendingExtraction = {
+            type: 'bank', color,
+            startX: e.clientX, startY: e.clientY, pointerId: e.pointerId
+        };
+    }
+
     onTrashShapeDown(e) {
         this.recoverStaleDrag(e);
         if (this.draggedShape || this.pendingExtraction) return;
@@ -3013,6 +3235,13 @@ class Game {
             this.forge.render();
             saveState(this.state);
             this.dragSource = { type: 'formula', color: pending.color };
+        } else if (pending.type === 'bank') {
+            slot = this.state.shapeBank[pending.color];
+            if (!slot) return;
+            delete this.state.shapeBank[pending.color];
+            this.counter.renderStats();
+            saveState(this.state);
+            this.dragSource = { type: 'bank', color: pending.color };
         } else if (pending.type === 'forge') {
             slot = this.state.hexSlot;
             if (!slot) return;
@@ -3068,6 +3297,13 @@ class Game {
                 !this.state.formulaFed.includes(this.dragSource.color)) {
                 this.state.formulaFed.push(this.dragSource.color);
                 this.forge.render();
+                this.removeShape(shape);
+                return;
+            }
+            if (this.dragSource.type === 'bank' &&
+                !this.state.shapeBank[this.dragSource.color]) {
+                this.state.shapeBank[this.dragSource.color] = slotData;
+                this.counter.renderStats();
                 this.removeShape(shape);
                 return;
             }
@@ -3156,6 +3392,15 @@ class Game {
     }
 
     updateDropHighlights(x, y) {
+        if (this.counter.bankSlotEls) {
+            Object.values(this.counter.bankSlotEls).forEach(el =>
+                el.classList.remove('drop-hover'));
+            const dragged = this.draggedShape;
+            const color = dragged && this.counter.bankDropAt(x, y);
+            if (color && this.counter.bankEligible(dragged, color)) {
+                this.counter.bankSlotEls[color].classList.add('drop-hover');
+            }
+        }
         const rngTarget = this.slots.checkDrop(x, y) !== -1;
         const forgeTarget = this.forge.checkDrop(x, y);
         const trashTarget = this.trashUI.checkDrop(x, y);
@@ -3170,6 +3415,10 @@ class Game {
     clearDropHighlights() {
         [this.slots.btn, this.slots.overlay, this.forge.btn, this.forge.overlay, this.trashUI.btn, this.trashUI.overlay]
             .forEach(el => el && el.classList.remove('drop-hover'));
+        if (this.counter.bankSlotEls) {
+            Object.values(this.counter.bankSlotEls).forEach(el =>
+                el.classList.remove('drop-hover'));
+        }
     }
 
     // Abandon the current drag, putting the shape back where it came
@@ -3432,6 +3681,20 @@ class Game {
             this.dragSource = null;
         };
 
+        // Drop on a shape-bank slot under the stats: store it if
+        // the colour matches and the slot is empty; otherwise it
+        // settles beside the popup rather than being lost.
+        const bankColor = this.counter.bankDropAt(e.clientX, e.clientY);
+        if (bankColor) {
+            if (this.counter.depositBank(this.draggedShape, bankColor)) {
+                this.removeShape(this.draggedShape);
+            } else {
+                this.settleRefusedDrop(e, this.counter, 0);
+            }
+            finishDrag();
+            return;
+        }
+
         // Drop on the formula slot spilling over the forge wheel
         const formulaColor = this.forge.formulaDropAt(e.clientX, e.clientY);
         if (formulaColor) {
@@ -3640,6 +3903,7 @@ class Game {
         this.state.trashSlot = imported.trashSlot;
         this.state.forgeEdges = imported.forgeEdges;
         this.state.formulaFed = imported.formulaFed;
+        this.state.shapeBank = imported.shapeBank;
         this.state.bots = imported.bots;
         this.state.botInForge = imported.botInForge;
         this.state.botsCrafted = imported.botsCrafted;

@@ -73,6 +73,14 @@ the idea and the thinking around it before it evaporates.
     source?), and does a bot fetch from storage?
   - Not sure yet if it's useful or a good idea — just an idea for
     now.
+  - A small slice shipped 2026-12-31: a shape bank row at the
+    bottom of the stats panel, one slot per seen colour lined up
+    with its stats column, storing a single shape of that colour
+    out of reach of bots and merging — so the player
+    can never lose their last hexagon source and soft-lock
+    spawner production. (First tried on the forge edges; it
+    looked like it should do something grander than be a bank.)
+    Manual deposit/retrieve only; broader storage stays open.
 
 - [ ] **Tasks / orders.** (2026-12-30)
   - Tasks ask for a random set of shapes/colours (a couple to a
