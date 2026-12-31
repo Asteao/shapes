@@ -85,44 +85,147 @@ the idea and the thinking around it before it evaporates.
     giving the player a goal; everything built so far incentivises
     exploring the game's content, with mechanics tightly
     integrated and no labels. An external checklist cuts against
-    that. If it happens, it would need to be diegetic (the forge
-    asking? shapes being fed somewhere in-world) rather than a
-    quest log.
-  - Diegetic version (2026-12-30): **a shape that eats.** It shows
-    its craving as a target icon in its middle, the same way a bot
-    shows what it fetches — consistent, wordless communication.
-    Feeding it the shapes it craves fills a gauge; when full it
-    spits out some high-value shapes.
-  - Why it could work where a quest log wouldn't: cravings vary,
-    so the player has to tweak their bot fleet to accommodate the
-    hungry shape — variance in the mid-game instead of one optimal
-    pipeline. The rewards could speed up the long dull stretch
-    after the bot fleet, and what it craves could gently guide the
-    player through the mid-sections (craving a shape you haven't
-    made yet is a hint, like the gaps in the bot radial menu).
-  - Open questions: where does it come from (a forge formula?
-    found?), how do cravings scale (sides/colours/attributes,
-    counts), what does the gauge spit out, can bots feed it
-    directly (destination: hungry shape), and does it ever get
-    full and stop?
-  - Origin idea (2026-12-30): it arrives unannounced while
-    building the bot fleet — the 3rd or 4th bot the player crafts
-    comes out looking different, a multi-coloured circle (or some
-    other shape entirely). That's the hungry shape. A discovery
-    moment in the existing vocabulary: same formula, different
-    result, no explanation.
-  - Output idea: not one refined shape but a **burst** — a huge
-    number of shapes spawning all at once, derived from what it
-    ate or a random set adding up to some large circle-equivalent,
-    like a sudden +100 spawner ticks, growing the board beyond
-    the 64 cap until the bots or player clean the mess back below
-    it. The core satisfaction of the game is organizing a mess
-    into a refined product; the hungry shape's output should feed
-    that quality — it makes the mess, you refine it.
-  - More open questions: does it count toward the 8-bot cap, can
-    there be more than one (every Nth bot?), does the burst scale
-    with what it ate, and what stops the board growing without
-    bound if bursts stack?
+    that. If it happens, it would need to be diegetic rather than a
+    quest log. The diegetic version shipped as the hungry shape
+    below.
+
+- [x] **The hungry shape.** (designed, built, playtested and
+  shipped 2026-12-30)
+  - A shape that eats. It shows its craving as a target icon in
+    its middle, the same way a bot shows what it fetches —
+    including attributes, exactly as bots show them. Consistent,
+    wordless communication.
+  - **Origin:** forging a bot goes wrong somewhere between the
+    3rd and 6th bot, and it **consumes an existing bot** as part
+    of itself. Once the player has 2 bots, crafting the 3rd: if
+    an existing bot is programmed with the forge as its
+    destination, that bot is consumed into the hungry shape. If
+    the player forges 5 bots with none of them using the forge as
+    a destination, the 6th randomly consumes one of the first 5,
+    leaving 4 bots and 1 hungry shape. That gives the player some
+    (unknowing) control over when it arrives, while guaranteeing
+    it eventually if they keep crafting bots. The consumed bot's
+    program is gone — part of the cost.
+  - **Appearance:** an outline of a tri-coloured **6-pointed
+    star** — almost a combination of two bot triangles, which is
+    what it is: the newly forged bot plus the consumed one.
+  - **Existence rules:** only ever one (its own cap of 1); it
+    does **not** count toward the 8-bot cap, so the fleet can be
+    recrafted back to 8 alongside it. The player cannot move it,
+    trash it, or put it in the trash slot. A reset removes it
+    (and the bot count toward its origin starts over).
+  - **Movement:** it wanders the page randomly and very slowly,
+    including offline. Slow enough that a bot dropping a shape
+    where it was a few ticks ago is still within merging range.
+  - **Menu:** a sequence of shapes it wants to eat, randomly set,
+    **4 to 12 shapes**. Eating through the sequence fills the
+    gauge. When the menu is generated, a **reward** is generated
+    at the same time. It digests for **2 ticks** after each shape
+    and **8 ticks** after a burst; while cooling down its centre
+    is empty and it will not eat.
+  - **Visibility:** both the menu and the reward are **hidden**.
+    The only things shown are the next shape it wants (the
+    craving icon) and how far along the menu you are. The gauge
+    shows progress by **number of shapes**, not their value —
+    each craving fills an equal segment. The gauge surrounds the
+    shape as a highlight on its outline; when full, the shape is
+    fully highlighted. You feed it on trust that it pays out.
+  - **What it can crave:** menu colours come from the spawner
+    slots, weighted by slot count (all-red slots give an all-red
+    menu; two red/one blue gives roughly 2:1 red). Sides and
+    attributes come only from what the player has already seen,
+    using the `seen` tracking, with the affordability gate below
+    keeping absurd shapes out until production is genuinely there.
+  - **Attributes:** cravings include attributes, carefully — be
+    cautious about when high-value attributed shapes start being
+    asked for, and account for the base cost of the attributes
+    in the costing.
+  - **Costing and ratio:** every shape has a cost based on the
+    number of plain circles it takes to merge into it (a plain
+    shape with s sides embodies (s-1)! circles), plus attribute
+    base costs. The reward's total cost is higher than the
+    menu's input cost by a ratio, tuneable, initially somewhere
+    in **1.5–2×**.
+  - **Reward / burst:** derived from what it ate, **downgraded
+    but multiplied** — not one refined shape but a burst of many
+    shapes spawning all at once, growing the board beyond the 64
+    cap until the bots or player clean the mess back below it.
+    The core satisfaction of the game is organizing a mess into
+    a refined product; the hungry shape makes the mess, you
+    refine it. The burst may include spawner and mixable shapes.
+    Shapes fly out in all directions at random speeds, like the
+    forge launch but with a much higher speed/distance range so
+    they fly farther.
+  - **Feeding interaction:** feels like merging — a shape dropped
+    within merging distance of the hungry shape is consumed (if
+    it matches the craving). A bot programmed with the hungry
+    shape as destination drops its shape at the hungry shape's
+    current location. When a cooldown starts, every feeder bot's
+    program resets (dropping anything carried), and a feeder
+    cannot be programmed until the cooldown ends — feeding is a
+    per-craving setup decision. If a bot is programmed to send a shape it
+    isn't craving, the shape just drops there and slowly grows a
+    moving pile — an improperly programmed bot makes a mess.
+    Wandering into a craved shape and eating it on contact is
+    possible but rare.
+  - **Eating animation:** the shape shrinks and gets sucked into
+    the centre of the hungry shape; the hungry shape pulses as
+    it eats.
+  - **Offline:** it wanders and gets fed by bots during offline
+    ticks, but if a burst would happen offline it **waits for
+    the player to be active** before releasing the shapes.
+  - **Why it works:** cravings vary, so the player tweaks their
+    bot fleet to accommodate it — variance in the mid-game instead
+    of one optimal pipeline. The rewards speed up the long dull
+    stretch after the bot fleet, and cravings guide the player
+    through the mid-sections. Martin's first playtest verdict:
+    "it feels great" and it immediately changed his play style.
+    Completed bursts are counted in the stats overlay (star
+    column, shown only after meeting it).
+  - **Budget caution (2026-12-30 calculation):** by bot #3–6,
+    spawner-hexagon slots produce ~144,000 plain-circle
+    equivalents an hour, so a menu of plain hexagons is worth
+    seconds of production and even a 2× payout would be
+    invisible. The budget is the real lever, not the ratio: a
+    menu representing 15–30 minutes of production is
+    36,000–72,000 equivalents. Attribute base costs (spawner
+    shapes) are one way the budget scales. Burst size
+    follows: 2× a 72,000 menu paid as plain hexagons is 1,200
+    shapes; paid downgraded-but-multiplied needs care about
+    which end of that the burst lives at.
+  - **Menu budget anchor (decided 2026-12-30): slot production
+    rate.** Budget = 25 minutes of what the spawner
+    slots produce, in plain-circle equivalents. Scales
+    automatically with the player's stage and can't be abused —
+    downgrading your spawners just gives a cheap menu with a
+    smaller reward. Encourages active play: filling a sequence
+    every 20–30 minutes means rewards land faster; offline play
+    still progresses but bursts come less often (and wait for
+    the player anyway).
+  - **Acceptable cravings (decided 2026-12-30):** two gates —
+    experienced (colour/sides/attributes each in `seen`, like
+    the bot menu) and affordable (no single craving over about
+    half the menu budget). The affordability gate solves the
+    secondary-mixable-hexagon problem for free: it costs ~4.8B
+    equivalents and never fits a budget until production is
+    genuinely there.
+  - **Attribute costs (decided 2026-12-30):** embodied cost, no
+    arbitrary multipliers. Spawner circle = 120 (what a plain
+    hexagon forges into), spawner s-sided = 120 × (s−1)!;
+    mixable circle = 39,916,800, mixable s-sided = that × (s−1)!.
+    Attributed cravings enter menus only when the budget can
+    afford them.
+  - **Downgrade rule (decided 2026-12-30):** each eaten shape
+    returns as several copies one level down, colour and
+    attributes preserved. Downgrading s → s−1 divides value by
+    (s−1), so at ratio 2 a hexagon returns 10 pentagons, an
+    octagon 14 heptagons, a hendecagon 20 decagons; circles
+    return ratio-many circles. Burst size is bounded by menu
+    length: at most ~240 shapes (12 hendecagons), typically far
+    fewer — big enough to blow past the 64 cap, not unmanageable.
+  - **Ratio (decided 2026-12-30):** start at **2×**, tuneable.
+    Craving rotation, bot reprogramming and burst cleanup are
+    real friction, so effective acceleration lands well under 2×.
 
 - [ ] **A downgrade mechanic.** (2026-12-23)
   - Some way to turn a shape back into a lower-sided shape.
@@ -166,8 +269,12 @@ the idea and the thinking around it before it evaporates.
     and a first secondary circle ~43 h. Spawner+mixable shapes now
     spawn mixable shapes (2026-12-30), so the endgame bootstraps
     from the first mixable hexagon (~205 h cumulative) and rainbow
-    lands ~210 h instead of ~700 h. Full level-by-level write-up
-    and times table in PROGRESSION.md.
+    lands ~210 h instead of ~700 h. The hungry shape shipped
+    2026-12-30 as the first answer to the dull stretch: slot-budgeted
+    menus, cooldowns and feeder resets add decisions and a 2x burst
+    accelerator, but its long-run effect on the times below still
+    needs playtest measurement. Full level-by-level write-up and
+    times table in PROGRESSION.md.
 
 ## Decided / intentional
 
@@ -192,6 +299,11 @@ keep getting re-raised.
 - **No way to close/retrieve from the forge with a hexagon in it is
   fine.** Pressing the pulsing button converting it is acceptable; not
   something to solve.
+- **Any press on a bot pauses and programs it.** Tap, hold or
+  drag all open the radial menu for idle and working bots alike;
+  dismissing without reprogramming resumes the current action.
+  Carried shapes are pointer-transparent so they never block taps
+  on the bot underneath. (2026-12-30, with the hungry shape.)
 - **Forge edges: primaries are the bot formula, secondaries are
   visual.** Filling in an edge by forging a spawner hexagon is a
   visual upgrade and a hint that colours can mix. The three primary

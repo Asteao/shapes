@@ -18,6 +18,22 @@ const BOT_LIMIT = 8;
 const BOT_FORMULA_COLORS = PRIMARY_COLORS; // the bot formula: the three primaries
 const OFFLINE_TICK_LIMIT = 1200; // 1 hour of 3s ticks
 const SHAPE_HALF = SHAPE_SIZE / 2;
+const HUNGRY_RATIO = 2; // reward value / menu value
+const HUNGRY_MENU_MINUTES = 25; // menu budget in minutes of slot output
+const HUNGRY_EAT_COOLDOWN = 2; // ticks digesting after each shape
+const HUNGRY_BURST_COOLDOWN = 8; // ticks recovering after a burst
+
+// A shape's cost in plain-circle equivalents: a plain shape with
+// s sides embodies (s-1)! circles; spawner multiplies by 120 (a
+// spawner circle is what a plain hexagon forges into) and mixable
+// by the 39,916,800 circles a mixable circle embodies.
+function shapeCost(data) {
+    let cost = 1;
+    for (let i = 2; i < data.sides; i++) cost *= i;
+    if (hasAttr(data, 'spawner')) cost *= 120;
+    if (hasAttr(data, 'mixable')) cost *= 39916800;
+    return cost;
+}
 
 function hasAttr(data, attr) {
     return !!(data.attributes && data.attributes.includes(attr));
@@ -77,6 +93,12 @@ class GameState {
         this.formulaFed = []; // plain hexagons fed into the formula slot
         this.botInForge = null; // id of a freshly forged bot sitting in the wheel centre
         this.bots = []; // {id, x, y, program: {color, sides, attributes, destX, destY, destType?} | null}
+        this.botsCrafted = 0; // total bots ever forged (hungry shape origin)
+        // The hungry shape: {x, y, angle, menu, index, pendingBurst}
+        // or null. Menu/reward are hidden; only the next craving and
+        // gauge progress show.
+        this.hungry = null;
+        this.bursts = 0; // hungry-shape menus completed
         // What the player has experienced, for the bot radial menu:
         // undiscovered colours/sides/attributes leave gaps in the rings.
         this.seen = { colors: [...PRIMARY_COLORS], sides: [2], attributes: ['spawner'] };
@@ -116,6 +138,9 @@ class GameState {
         this.formulaFed = [];
         this.bots = [];
         this.botInForge = null;
+        this.botsCrafted = 0;
+        this.hungry = null;
+        this.bursts = 0;
         this.seen = { colors: [...PRIMARY_COLORS], sides: [2], attributes: ['spawner'] };
     }
 
@@ -131,6 +156,9 @@ class GameState {
             formulaFed: this.formulaFed,
             bots: this.bots,
             botInForge: this.botInForge,
+            botsCrafted: this.botsCrafted,
+            hungry: this.hungry,
+            bursts: this.bursts,
             seen: this.seen
         };
     }
@@ -152,6 +180,14 @@ class GameState {
         state.bots = Array.isArray(data.bots) ? data.bots.slice(0, BOT_LIMIT) : [];
         state.botInForge = state.bots.some(b => b.id === data.botInForge)
             ? data.botInForge : null;
+        state.botsCrafted = Number.isInteger(data.botsCrafted) && data.botsCrafted >= 0
+            ? data.botsCrafted : state.bots.length;
+        state.bursts = Number.isInteger(data.bursts) && data.bursts >= 0
+            ? data.bursts : 0;
+        state.hungry = (data.hungry && typeof data.hungry === 'object' &&
+            Number.isFinite(data.hungry.x) && Number.isFinite(data.hungry.y) &&
+            Array.isArray(data.hungry.menu) && data.hungry.menu.length)
+            ? data.hungry : null;
         if (data.seen && typeof data.seen === 'object') {
             const seen = data.seen;
             state.seen = {
@@ -302,7 +338,9 @@ function parseImportedState(text) {
             const shape = validateShapeData(d.program, false);
             if (!shape || !Number.isFinite(d.program.destX) || !Number.isFinite(d.program.destY)) return null;
             program = { ...shape, destX: d.program.destX, destY: d.program.destY };
-            if (d.program.destType === 'forge') program.destType = 'forge';
+            if (d.program.destType === 'forge' || d.program.destType === 'hungry') {
+                program.destType = d.program.destType;
+            }
         }
         return {
             id: (typeof d.id === 'string' && d.id) ? d.id : Math.random().toString(36).substr(2, 9),
@@ -310,6 +348,28 @@ function parseImportedState(text) {
         };
     });
     if (bots.some(d => !d)) throw new Error('That save has a bot this version does not understand.');
+    let hungry = null;
+    if (data.hungry != null) {
+        const h = data.hungry;
+        const menu = Array.isArray(h.menu)
+            ? h.menu.map(d => validateShapeData(d, false)) : [];
+        const pending = Array.isArray(h.pendingBurst)
+            ? h.pendingBurst.map(d => validateShapeData(d, false)) : null;
+        if (!Number.isFinite(h.x) || !Number.isFinite(h.y) ||
+            !menu.length || menu.length > 12 || menu.some(d => !d) ||
+            (pending && (pending.length > 300 || pending.some(d => !d)))) {
+            throw new Error('That save has a hungry shape this version does not understand.');
+        }
+        hungry = {
+            x: h.x, y: h.y,
+            angle: Number.isFinite(h.angle) ? h.angle : 0,
+            menu,
+            index: Math.min(Math.max(0, h.index | 0), menu.length),
+            pendingBurst: pending && pending.length ? pending : null,
+            cooldown: Number.isInteger(h.cooldown)
+                ? Math.min(Math.max(0, h.cooldown), HUNGRY_BURST_COOLDOWN) : 0
+        };
+    }
     const state = GameState.fromJSON({
         shapes,
         stats: JSON.parse(JSON.stringify(stats)),
@@ -323,6 +383,9 @@ function parseImportedState(text) {
         formulaFed,
         bots,
         botInForge: data.botInForge,
+        botsCrafted: data.botsCrafted,
+        hungry,
+        bursts: data.bursts,
         seen: data.seen
     });
     return state;
@@ -491,6 +554,23 @@ class ShapeCounter {
 
             this.overlay.appendChild(colDiv);
         });
+
+        // Hungry-shape bursts, once the player has met it.
+        if (this.state.hungry || this.state.bursts > 0) {
+            const colDiv = document.createElement('div');
+            colDiv.classList.add('stat-column');
+            const item = document.createElement('div');
+            item.classList.add('stat-item');
+            const star = document.createElement('div');
+            star.classList.add('stat-burst-star');
+            star.innerHTML = hungryOutlineSVG(1);
+            const val = document.createElement('span');
+            val.textContent = this.state.bursts;
+            item.appendChild(star);
+            item.appendChild(val);
+            colDiv.appendChild(item);
+            this.overlay.appendChild(colDiv);
+        }
     }
 }
 
@@ -1368,6 +1448,41 @@ function programMatches(program, shapeData) {
             JSON.stringify([...(shapeData.attributes || [])].sort());
 }
 
+// The hungry shape: a tri-coloured 6-pointed star — two bot
+// triangles combined, which is what it is. The gauge is a white
+// highlight tracing the outline, one equal segment per menu shape.
+function hungryStarPoints() {
+    const pts = [];
+    for (let i = 0; i < 12; i++) {
+        const r = i % 2 ? 27 : 47;
+        const a = i * Math.PI / 6; // points left/right, rotated 90°
+        pts.push([50 + r * Math.cos(a), 50 + r * Math.sin(a)]);
+    }
+    return pts;
+}
+
+function hungryOutlineSVG(progress) {
+    const pts = hungryStarPoints();
+    const lines = pts.map(([x1, y1], i) => {
+        const [x2, y2] = pts[(i + 1) % 12];
+        const color = BOT_FORMULA_COLORS[i % 3];
+        return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" ` +
+            `x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" ` +
+            `stroke="${COLOR_HEX[color]}" stroke-width="5" stroke-linecap="round" ` +
+            `style="filter: drop-shadow(0 0 4px ${COLOR_HEX[color]})"/>`;
+    }).join('');
+    const outline = pts.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ');
+    const gauge = progress > 0
+        ? `<polygon points="${outline}" fill="none" stroke="rgba(255,255,255,0.95)" ` +
+          `stroke-width="2.5" pathLength="100" ` +
+          `stroke-dasharray="${(progress * 100).toFixed(1)} 100" ` +
+          `style="filter: drop-shadow(0 0 6px rgba(255,255,255,0.9))"/>`
+        : '';
+    return `<svg viewBox="0 0 100 100" aria-hidden="true">` +
+        `<polygon points="${outline}" fill="rgba(255,255,255,0.05)" stroke="none"/>` +
+        `${lines}${gauge}</svg>`;
+}
+
 class Game {
     constructor() {
         // Load saved state
@@ -1382,6 +1497,7 @@ class Game {
         this.programmingBot = null; // bot whose radial menu is open (paused)
         this.destinationPick = null;
         this.draggedBot = null; // {botId, program} awaiting a destination tap
+        this.hungryEl = null;
         this.draggedShape = null;
         this.dragPointerId = null;
         this.dragOffset = { x: 0, y: 0 };
@@ -1395,14 +1511,7 @@ class Game {
         this.forge = new ForgeUI(this.state, (e) => this.onSpawnerShapeDown(e),
             (slot, vx, vy, cx, cy, instant) => this.ejectFromForge(slot, vx, vy, cx, cy, instant),
             () => this.refreshCounter(),
-            (cx, cy) => {
-                const bot = this.addBot(cx - SHAPE_HALF, cy - SHAPE_HALF);
-                if (bot) {
-                    this.state.botInForge = bot.data.id;
-                    saveState(this.state);
-                    this.syncForgeBot();
-                }
-            });
+            (cx, cy) => this.forgeBotResult(cx, cy));
         this.forge.onFormulaShapeDown = (color, e) => this.onFormulaShapeDown(color, e);
         this.forge.onPickDestination = () => this.pickForgeDestination();
         this.forge.onRender = () => this.syncForgeBot();
@@ -1412,6 +1521,8 @@ class Game {
         // Rehydrate Shapes
         this.rehydrateShapes();
         this.rehydrateBots();
+        this.resetHungryFeeders();
+        this.renderHungry();
         this.syncForgeBot();
         this.clampIntoView();
 
@@ -1430,6 +1541,7 @@ class Game {
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
                 this.processOfflineSpawns();
+                this.releasePendingBurst();
                 this.startSpawnLoop();
             } else {
                 clearInterval(this.spawnInterval);
@@ -1437,6 +1549,7 @@ class Game {
         });
 
         this.processOfflineSpawns();
+        this.releasePendingBurst();
     }
 
     // The shape in the forge counts toward the total (and the cap):
@@ -1484,7 +1597,8 @@ class Game {
             // On load/import this never bites: rehydrateBots has
             // already reset off-screen programs to idle, as designed.
             const program = bot.data.program;
-            if (program && program.destType !== 'forge') {
+            if (program && program.destType !== 'forge' &&
+                program.destType !== 'hungry') {
                 const dx = clamp(program.destX - SHAPE_HALF, maxX) + SHAPE_HALF;
                 const dy = clamp(program.destY - SHAPE_HALF, maxY) + SHAPE_HALF;
                 if (dx !== program.destX || dy !== program.destY) {
@@ -1505,6 +1619,15 @@ class Game {
             bot.el.style.top = `${y}px`;
             moved = true;
         });
+        if (this.state.hungry) {
+            const h = this.state.hungry;
+            const x = clamp(h.x, maxX), y = clamp(h.y, maxY);
+            if (x !== h.x || y !== h.y) {
+                h.x = x; h.y = y;
+                this.positionHungry(true);
+                moved = true;
+            }
+        }
         if (moved) saveState(this.state);
     }
 
@@ -1520,8 +1643,14 @@ class Game {
     }
 
     tick(instant) {
+        const h = this.state.hungry;
+        if (h && h.cooldown > 0) {
+            h.cooldown--;
+            if (!h.cooldown) this.renderHungry(); // craving shows again
+        }
         this.spawnRoll();
         this.botTick(instant);
+        this.hungryTick(instant);
     }
 
     spawnRoll() {
@@ -1581,6 +1710,7 @@ class Game {
             // A destination off this screen resets the program; the
             // bot itself stays, idle.
             if (data.program && data.program.destType !== 'forge' &&
+                data.program.destType !== 'hungry' &&
                 (data.program.destX < 0 || data.program.destX > window.innerWidth ||
                  data.program.destY < 0 || data.program.destY > window.innerHeight)) {
                 data.program = null;
@@ -1625,6 +1755,7 @@ class Game {
                 const d = this.state.shapes.find(s => s.id === shape.id);
                 if (d) { d.x = bot.data.x; d.y = bot.data.y; }
                 shape.element.style.zIndex = '';
+                shape.element.classList.remove('carried-shape');
                 shape.element.style.transition = '';
             }
         }
@@ -1636,7 +1767,327 @@ class Game {
         saveState(this.state);
     }
 
+
+    // --- The hungry shape ---
+    // Forging a bot sometimes goes wrong: between the 3rd and 6th
+    // bot, the new bot and an existing one combine into the hungry
+    // shape instead. A bot programmed to feed the forge is the one
+    // consumed (it's right there); if none is by the 6th bot, one
+    // is taken at random. Only ever one hungry shape.
+    forgeBotResult(cx, cy) {
+        this.state.botsCrafted++;
+        if (!this.state.hungry && this.state.botsCrafted >= 3 &&
+            this.state.bots.length) {
+            let victim = [...this.bots.values()].find(bot =>
+                bot.data.program && bot.data.program.destType === 'forge');
+            if (!victim && this.state.botsCrafted >= 6) {
+                const all = [...this.bots.values()];
+                victim = all[Math.floor(Math.random() * all.length)];
+            }
+            if (victim) {
+                this.removeBot(victim);
+                this.addHungry(cx - SHAPE_HALF, cy - SHAPE_HALF);
+                saveState(this.state);
+                return;
+            }
+        }
+        const bot = this.addBot(cx - SHAPE_HALF, cy - SHAPE_HALF);
+        if (bot) {
+            this.state.botInForge = bot.data.id;
+            saveState(this.state);
+            this.syncForgeBot();
+        }
+    }
+
+    addHungry(x, y) {
+        if (this.state.hungry) return null;
+        this.state.hungry = {
+            x, y, angle: Math.random() * Math.PI * 2,
+            menu: this.generateMenu(), index: 0, pendingBurst: null, cooldown: 0
+        };
+        this.renderHungry();
+        saveState(this.state);
+        return this.state.hungry;
+    }
+
+    // Menu budget: ~25 minutes of slot production, in plain-circle
+    // equivalents. Scales with the player's stage and can't be
+    // abused — weaker slots just mean a cheaper menu.
+    menuBudget() {
+        let perTick = 0;
+        this.state.rngSlots.forEach(slot => {
+            if (!slot) return;
+            const spawned = {
+                color: slot.color, sides: slot.sides,
+                attributes: (slot.attributes || []).filter(a => a !== 'spawner')
+            };
+            perTick += shapeCost(spawned) / 3;
+        });
+        const perMinute = perTick * (60000 / SPAWN_INTERVAL);
+        return Math.max(240, perMinute * HUNGRY_MENU_MINUTES);
+    }
+
+    // Cravings the player could actually supply: colour, sides and
+    // attributes each experienced, and no single craving over half
+    // the budget (which keeps absurd shapes out until production
+    // is genuinely there).
+    cravingPool(budget) {
+        const seen = this.state.seen;
+        // Menu colours come from the spawner slots, like the
+        // budget: slot only red and the menu is all red. (Empty
+        // slots everywhere falls back to experienced colours.)
+        // One entry per slot, so colours are weighted by how many
+        // slots hold them (two red slots, one blue: ~2:1 red).
+        const slotColors = this.state.rngSlots
+            .filter(slot => slot).map(slot => slot.color);
+        const colors = slotColors.length ? slotColors : seen.colors;
+        const attrOptions = [[], ['spawner'], ['mixable'], ['spawner', 'mixable']]
+            .filter(attrs => attrs.every(a => seen.attributes.includes(a)));
+        const pool = [];
+        colors.forEach(color => {
+            seen.sides.filter(n => n >= 2 && n <= 11).forEach(sides => {
+                attrOptions.forEach(attributes => {
+                    const data = { color, sides, attributes: [...attributes] };
+                    const cost = shapeCost(data);
+                    if (cost <= budget / 2) pool.push({ ...data, cost });
+                });
+            });
+        });
+        return pool.length ? pool : [{ color: 'red', sides: 2, attributes: [], cost: 1 }];
+    }
+
+    generateMenu() {
+        const budget = this.menuBudget();
+        const pool = this.cravingPool(budget);
+        const length = 4 + Math.floor(Math.random() * 9); // 4..12
+        const menu = [];
+        let remaining = budget;
+        for (let i = 0; i < length; i++) {
+            const slotsLeft = length - i;
+            const ideal = remaining / slotsLeft;
+            let candidates = pool.filter(p =>
+                p.cost >= ideal / 3 && p.cost <= Math.min(budget / 2, remaining * 0.95));
+            if (!candidates.length) {
+                candidates = pool.filter(p => p.cost <= Math.max(remaining, 1));
+            }
+            if (!candidates.length) candidates = [pool[0]];
+            const pick = candidates[Math.floor(Math.random() * candidates.length)];
+            menu.push({ color: pick.color, sides: pick.sides, attributes: [...pick.attributes] });
+            remaining = Math.max(0, remaining - pick.cost);
+        }
+        return menu;
+    }
+
+    // Reward: what it ate, downgraded one level but multiplied so
+    // total value is HUNGRY_RATIO times the menu's.
+    buildReward(menu) {
+        const reward = [];
+        menu.forEach(item => {
+            const copies = item.sides <= 2
+                ? HUNGRY_RATIO
+                : Math.round(HUNGRY_RATIO * (item.sides - 1));
+            for (let i = 0; i < copies; i++) {
+                reward.push({
+                    color: item.color,
+                    sides: Math.max(2, item.sides - 1),
+                    attributes: [...item.attributes]
+                });
+            }
+        });
+        return reward;
+    }
+
+    renderHungry() {
+        if (this.hungryEl) { this.hungryEl.remove(); this.hungryEl = null; }
+        const h = this.state.hungry;
+        if (!h) return;
+        const el = document.createElement('div');
+        el.classList.add('hungry-shape');
+        const progress = h.menu.length ? h.index / h.menu.length : 0;
+        el.innerHTML = hungryOutlineSVG(progress);
+        const craving = h.menu[h.index];
+        if (craving && !h.pendingBurst && !h.cooldown) {
+            el.appendChild(createShapeElement(craving, 'bot-target-icon'));
+        }
+        this.hungryEl = el;
+        CONTAINER.appendChild(el);
+        this.positionHungry(true);
+    }
+
+    positionHungry(instant = false) {
+        if (!this.hungryEl || !this.state.hungry) return;
+        if (instant) this.hungryEl.style.transition = 'none';
+        this.hungryEl.style.left = `${this.state.hungry.x}px`;
+        this.hungryEl.style.top = `${this.state.hungry.y}px`;
+        if (instant) {
+            // Restore the wander transition after the jump lands.
+            const el = this.hungryEl;
+            setTimeout(() => { el.style.transition = ''; }, 50);
+        }
+    }
+
+    hungryCentre() {
+        const h = this.state.hungry;
+        return h ? { x: h.x + SHAPE_HALF, y: h.y + SHAPE_HALF } : null;
+    }
+
+    // Wanders very slowly; eats a craved shape it happens across.
+    hungryTick(instant) {
+        const h = this.state.hungry;
+        if (!h) return;
+        h.angle += (Math.random() - 0.5) * 0.6;
+        const step = 6; // px per tick: slow enough to feed by bot
+        h.x += Math.cos(h.angle) * step;
+        h.y += Math.sin(h.angle) * step;
+        const maxX = Math.max(0, window.innerWidth - SHAPE_SIZE);
+        const maxY = Math.max(0, window.innerHeight - SHAPE_SIZE);
+        if (h.x < 0 || h.x > maxX) {
+            h.x = Math.min(Math.max(h.x, 0), maxX);
+            h.angle = Math.PI - h.angle;
+        }
+        if (h.y < 0 || h.y > maxY) {
+            h.y = Math.min(Math.max(h.y, 0), maxY);
+            h.angle = -h.angle;
+        }
+        this.positionHungry(instant);
+        if (h.pendingBurst || h.cooldown) return;
+        const craving = h.menu[h.index];
+        if (!craving) return;
+        const centre = this.hungryCentre();
+        for (const shape of this.runtimeShapes.values()) {
+            if (shape === this.draggedShape) continue;
+            if (shape.element.classList.contains('flying')) continue;
+            let carried = false;
+            this.bots.forEach(bot => { if (bot.carryingId === shape.id) carried = true; });
+            if (carried) continue;
+            if (!programMatches(craving, shape)) continue;
+            if (Math.hypot(shape.x + SHAPE_HALF - centre.x,
+                shape.y + SHAPE_HALF - centre.y) < SHAPE_SIZE) {
+                this.eatShape(shape, instant);
+                break;
+            }
+        }
+    }
+
+    // A shape dropped within merging distance is eaten if it
+    // matches the craving, like a merge.
+    tryFeedHungry(shape, instant = false) {
+        const h = this.state.hungry;
+        if (!h || h.pendingBurst || h.cooldown) return false;
+        const craving = h.menu[h.index];
+        if (!craving || !programMatches(craving, shape)) return false;
+        const centre = this.hungryCentre();
+        if (Math.hypot(shape.x + SHAPE_HALF - centre.x,
+            shape.y + SHAPE_HALF - centre.y) >= SHAPE_SIZE) return false;
+        this.eatShape(shape, instant);
+        return true;
+    }
+
+    eatShape(shape, instant) {
+        const h = this.state.hungry;
+        if (!instant) this.suckAnimation(shape);
+        this.removeShape(shape);
+        h.index++;
+        if (this.hungryEl && !instant) {
+            this.hungryEl.classList.remove('hungry-pulse');
+            void this.hungryEl.offsetWidth;
+            this.hungryEl.classList.add('hungry-pulse');
+        }
+        h.cooldown = HUNGRY_EAT_COOLDOWN;
+        if (h.index >= h.menu.length) {
+            h.cooldown = HUNGRY_BURST_COOLDOWN;
+            this.state.bursts++;
+            const reward = this.buildReward(h.menu);
+            if (instant) {
+                // A burst earned offline waits for the player.
+                h.pendingBurst = reward;
+            } else {
+                this.burstReward(reward);
+                h.menu = this.generateMenu();
+                h.index = 0;
+            }
+        }
+        this.resetHungryFeeders();
+        this.renderHungry();
+        saveState(this.state);
+    }
+
+    suckAnimation(shape) {
+        const centre = this.hungryCentre();
+        if (!centre) return;
+        const ghost = createShapeElement(
+            slotDataOf(shape), 'hungry-suck');
+        ghost.style.left = `${shape.x}px`;
+        ghost.style.top = `${shape.y}px`;
+        ghost.style.setProperty('--suck-x', `${centre.x - SHAPE_HALF - shape.x}px`);
+        ghost.style.setProperty('--suck-y', `${centre.y - SHAPE_HALF - shape.y}px`);
+        CONTAINER.appendChild(ghost);
+        setTimeout(() => ghost.remove(), 450);
+    }
+
+    burstReward(reward) {
+        const centre = this.hungryCentre();
+        if (!centre) return;
+        reward.forEach(item => {
+            const shape = this.spawnShape(centre.x - SHAPE_HALF,
+                centre.y - SHAPE_HALF, item.color, item.sides,
+                [...item.attributes], false);
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 600 + Math.random() * 1200;
+            this.flyShape(shape, Math.cos(angle) * speed,
+                Math.sin(angle) * speed, false);
+        });
+        saveState(this.state);
+    }
+
+    releasePendingBurst() {
+        const h = this.state.hungry;
+        if (!h || !h.pendingBurst) return;
+        const reward = h.pendingBurst;
+        h.pendingBurst = null;
+        this.burstReward(reward);
+        h.menu = this.generateMenu();
+        h.index = 0;
+        this.renderHungry();
+        saveState(this.state);
+    }
+
+    // Tapping the hungry shape while picking a destination makes
+    // it the destination, like the forge.
+    pickHungryDestination() {
+        if (!this.destinationPick || !this.state.hungry) return false;
+        const { botId, program } = this.destinationPick;
+        this.destinationPick = null;
+        this.hideDestMarker();
+        this.clearDropHighlights();
+        const bot = this.bots.get(botId);
+        if (bot) {
+            const centre = this.hungryCentre();
+            program.destType = 'hungry';
+            program.destX = centre.x;
+            program.destY = centre.y;
+            this.setBotProgram(bot, program);
+            this.planBot(bot, false);
+        }
+        return true;
+    }
+
+    // A hungry shape in cooldown shakes off its feeders: any bot
+    // programmed to deliver to it resets.
+    resetHungryFeeders() {
+        if (!this.state.hungry || !this.state.hungry.cooldown) return;
+        this.bots.forEach(bot => {
+            if (bot.data.program && bot.data.program.destType === 'hungry') {
+                this.clearBotProgram(bot);
+            }
+        });
+    }
+
     setBotProgram(bot, program) {
+        if (program && program.destType === 'hungry' &&
+            this.state.hungry && this.state.hungry.cooldown) {
+            program = null; // can't program a feeder mid-cooldown
+        }
         bot.data.program = program;
         bot.phase = 'idle';
         bot.targetId = null;
@@ -1656,6 +2107,7 @@ class Game {
                 const d = this.state.shapes.find(s => s.id === shape.id);
                 if (d) { d.x = bot.data.x; d.y = bot.data.y; }
                 shape.element.style.zIndex = '';
+                shape.element.classList.remove('carried-shape');
                 shape.element.style.transition = '';
                 this.checkMerge(shape);
             }
@@ -1676,6 +2128,12 @@ class Game {
     // point: its centre is wherever the wheel sits on this screen,
     // so it survives resizes and device changes.
     botDestination(program) {
+        if (program.destType === 'hungry' && this.state.hungry) {
+            return {
+                x: this.state.hungry.x + SHAPE_HALF,
+                y: this.state.hungry.y + SHAPE_HALF
+            };
+        }
         if (program.destType === 'forge' && this.forge.overlay) {
             const centre = this.forge.wheelCentre();
             return { x: centre.x, y: centre.y };
@@ -1766,7 +2224,8 @@ class Game {
             const now = Date.now();
             this.bots.forEach(bot => {
                 if (bot.phase === 'idle' || this.programmingBot === bot ||
-                    this.draggedBot === bot) return;
+                    this.draggedBot === bot ||
+                    (this.botPress && this.botPress.bot === bot)) return;
                 moving = true;
                 const p = Math.min(1, (now - bot.animStart) / bot.animDuration);
                 // Ease in/out so tick-boundary starts and stops are soft.
@@ -1813,7 +2272,8 @@ class Game {
             // Nothing to fetch: head home to the destination and wait.
             // A forge bot waits beside the wheel, not in its centre.
             const dest = this.botDestination(program);
-            const homeX = program.destType === 'forge' ? dest.x + 150 : dest.x;
+            const homeX = (program.destType === 'forge' ||
+                program.destType === 'hungry') ? dest.x + 150 : dest.x;
             const dx = Math.min(Math.max(homeX - SHAPE_HALF, 0),
                 window.innerWidth - SHAPE_SIZE);
             const dy = Math.min(Math.max(dest.y - SHAPE_HALF, 0),
@@ -1826,7 +2286,8 @@ class Game {
 
     botTick(instant) {
         this.bots.forEach(bot => {
-            if (this.programmingBot === bot || this.draggedBot === bot) return;
+            if (this.programmingBot === bot || this.draggedBot === bot ||
+                (this.botPress && this.botPress.bot === bot)) return;
             if (this.state.botInForge === bot.data.id && !bot.data.program) return;
             if (bot.interrupted) {
                 // Player grabbed its target or the bot itself: stop
@@ -1892,6 +2353,9 @@ class Game {
         }
         bot.carryingId = shape.id;
         shape.element.style.zIndex = '2500';
+        // A carried shape sits on top of its bot; it must not block
+        // taps meant for the bot underneath.
+        shape.element.classList.add('carried-shape');
         shape.element.style.transition = 'none';
         this.positionBot(bot);
         const dest = this.botDestination(program);
@@ -1911,6 +2375,7 @@ class Game {
             }
             bot.carryingId = null;
             shape.element.style.zIndex = '';
+                shape.element.classList.remove('carried-shape');
             shape.element.style.transition = '';
             this.state.hexSlot = slotDataOf(shape);
             this.removeShape(shape);
@@ -1924,12 +2389,19 @@ class Game {
         bot.carryingId = null;
         if (shape) {
             shape.element.style.zIndex = '';
+                shape.element.classList.remove('carried-shape');
             shape.element.style.transition = '';
             shape.setPosition(bot.data.x, bot.data.y);
             const d = this.state.shapes.find(s => s.id === shape.id);
             if (d) { d.x = bot.data.x; d.y = bot.data.y; }
-            // Merging happens on drop, like a player's drop.
-            this.checkMerge(shape);
+            // Dropped within merging distance of the hungry shape:
+            // eaten if it matches the craving. A wrong shape just
+            // piles up where the hungry shape was — an improperly
+            // programmed bot makes a moving mess.
+            if (!this.tryFeedHungry(shape, instant)) {
+                // Merging happens on drop, like a player's drop.
+                this.checkMerge(shape);
+            }
         }
         saveState(this.state);
         this.planBot(bot, instant);
@@ -1983,6 +2455,9 @@ class Game {
     openRadialMenu(bot) {
         this.closeRadialMenu();
         this.programmingBot = bot;
+        // Paused in place while programming; dismissing the menu
+        // without reprogramming resumes the current action.
+        if (!bot.pausedAt) bot.pausedAt = Date.now();
         // Paused for programming: sit upright, not frozen mid-tilt.
         bot.el.style.transform = '';
         const current = bot.data.program;
@@ -2001,8 +2476,17 @@ class Game {
     closeRadialMenu() {
         if (this.radialMenuEl) this.radialMenuEl.remove();
         this.radialMenuEl = null;
+        const bot = this.programmingBot;
         this.programmingBot = null;
         this.radialSelection = null;
+        if (bot && bot.pausedAt) {
+            // Resume where it left off: shift the animation clock
+            // by the paused duration so it doesn't jump, and let
+            // the next tick continue its action.
+            bot.animStart += Date.now() - bot.pausedAt;
+            bot.pausedAt = null;
+            this.animateBots();
+        }
     }
 
     renderRadialMenu() {
@@ -2540,9 +3024,12 @@ class Game {
             clearTimeout(this.botPressTimer);
             if (this.draggedBot) {
                 this.draggedBot.el.style.zIndex = '';
+                this.draggedBot.pausedAt = null;
                 this.clearDropHighlights();
                 this.planBot(this.draggedBot, false);
                 this.draggedBot = null;
+            } else if (this.botPress) {
+                this.botPress.bot.pausedAt = null;
             }
             this.botPress = null;
             return;
@@ -2577,6 +3064,13 @@ class Game {
                 this.pickForgeDestination();
                 return;
             }
+            if (this.state.hungry) {
+                const centre = this.hungryCentre();
+                if (Math.hypot(e.clientX - centre.x, e.clientY - centre.y) < 60) {
+                    this.pickHungryDestination();
+                    return;
+                }
+            }
             const { botId, program } = this.destinationPick;
             this.destinationPick = null;
             this.hideDestMarker();
@@ -2603,6 +3097,10 @@ class Game {
         if (botTarget) {
             const bot = this.bots.get(botTarget.dataset.botId);
             if (bot) {
+                // Any press pauses the bot in place straight away,
+                // so a moving bot can actually be caught.
+                if (!bot.pausedAt) bot.pausedAt = Date.now();
+                bot.el.style.transform = '';
                 this.botPress = {
                     bot, pointerId: e.pointerId,
                     startX: e.clientX, startY: e.clientY,
@@ -2662,6 +3160,12 @@ class Game {
                 const centre = this.forge.wheelCentre();
                 this.showDestMarker(centre.x, centre.y);
                 this.updateDropHighlights(e.clientX, e.clientY);
+            } else if (this.state.hungry &&
+                Math.hypot(e.clientX - this.hungryCentre().x,
+                    e.clientY - this.hungryCentre().y) < 60) {
+                const centre = this.hungryCentre();
+                this.showDestMarker(centre.x, centre.y);
+                this.clearDropHighlights();
             } else {
                 this.showDestMarker(e.clientX, e.clientY);
                 this.clearDropHighlights();
@@ -2672,14 +3176,13 @@ class Game {
             const dx = e.clientX - this.botPress.startX;
             const dy = e.clientY - this.botPress.startY;
             if (!this.botPress.moved && Math.hypot(dx, dy) >= 10) {
-                // Dragging a bot stops its current action; it
-                // re-plans when dropped.
+                // Dragging a bot pauses its current action; the
+                // menu opens when it's dropped, and dismissing it
+                // resumes the action from the new position.
                 this.botPress.moved = true;
                 clearTimeout(this.botPressTimer);
                 this.draggedBot = this.botPress.bot;
                 this.leaveForge(this.draggedBot);
-                this.draggedBot.phase = 'idle';
-                this.draggedBot.targetId = null;
                 this.draggedBot.el.style.zIndex = '3000';
             }
             if (this.draggedBot) {
@@ -2726,20 +3229,23 @@ class Game {
                 this.clearDropHighlights();
                 if (this.trashUI.checkDrop(e.clientX, e.clientY)) {
                     this.removeBot(bot); // destroyed, no refund
-                } else if (this.forge.checkDrop(e.clientX, e.clientY)) {
-                    this.settleBotOutsideForge(bot);
-                    this.planBot(bot, false);
                 } else {
+                    if (this.forge.checkDrop(e.clientX, e.clientY)) {
+                        this.settleBotOutsideForge(bot);
+                    }
                     saveState(this.state);
-                    this.planBot(bot, false);
+                    // Resume from where it was dropped if the menu
+                    // is dismissed without reprogramming.
+                    bot.fromX = bot.data.x;
+                    bot.fromY = bot.data.y;
+                    bot.animStart = Date.now();
+                    bot.pausedAt = Date.now();
+                    this.openRadialMenu(bot);
                 }
             } else if (!wasDrag) {
-                // A tap on a bot with no task opens its programming
-                // menu (holding works too, but nothing else in the
-                // game is hold-to-open, so a tap has to teach it).
-                // A working bot just highlights its destination.
-                if (bot.phase === 'idle') this.openRadialMenu(bot);
-                else this.highlightDestination(bot);
+                // Any tap pauses the bot and opens its menu, idle
+                // or working — consistent, and catchable.
+                this.openRadialMenu(bot);
             }
             return;
         }
@@ -2819,6 +3325,13 @@ class Game {
                 // there, but leave the shape beside the wheel.
                 this.settleRefusedDrop(e, this.forge, 24);
             }
+            finishDrag();
+            return;
+        }
+
+        // Dropped within merging distance of the hungry shape and
+        // matching its craving: eaten, like a merge.
+        if (this.tryFeedHungry(this.draggedShape, false)) {
             finishDrag();
             return;
         }
@@ -2960,6 +3473,9 @@ class Game {
         this.state.formulaFed = imported.formulaFed;
         this.state.bots = imported.bots;
         this.state.botInForge = imported.botInForge;
+        this.state.botsCrafted = imported.botsCrafted;
+        this.state.hungry = imported.hungry;
+        this.state.bursts = imported.bursts;
         this.state.seen = imported.seen;
         this.closeRadialMenu();
         this.destinationPick = null;
@@ -2967,6 +3483,8 @@ class Game {
         saveState(this.state);
         this.rehydrateShapes();
         this.rehydrateBots();
+        this.resetHungryFeeders();
+        this.renderHungry();
         this.clampIntoView();
         this.slots.render();
         this.forge.render();
@@ -2984,6 +3502,7 @@ class Game {
         this.runtimeShapes.clear();
         this.bots.forEach(bot => bot.el.remove());
         this.bots.clear();
+        if (this.hungryEl) { this.hungryEl.remove(); this.hungryEl = null; }
         this.closeRadialMenu();
         this.destinationPick = null;
         this.hideDestMarker();

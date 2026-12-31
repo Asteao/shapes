@@ -476,6 +476,137 @@ const game=ctx.__game;
  game.spawnRoll();
  assert.deepStrictEqual(game.state.shapes[0].attributes,[],
    'plain spawner slot spawns plain shape');
+ // --- hungry shape ---
+ game.reset();
+ // origin: 3rd bot consumes a forge-destination bot
+ const hb1=game.addBot(100,100), hb2=game.addBot(200,100);
+ game.setBotProgram(hb1,{color:'red',sides:6,attributes:[],destX:50,destY:550,destType:'forge'});
+ game.state.botsCrafted=2;
+ game.forgeBotResult(400,300);
+ assert.ok(game.state.hungry,'hungry shape arrived at 3rd bot');
+ assert.strictEqual(game.state.bots.length,1,'forge bot consumed, no new bot');
+ assert.ok(game.state.bots[0].id===hb2.data.id,'other bot survives');
+ assert.ok(game.state.hungry.menu.length>=4&&game.state.hungry.menu.length<=12,
+   'menu length 4..12');
+ // menu cravings are seen + affordable
+ const budget=game.menuBudget();
+ game.state.hungry.menu.forEach(item=>{
+   assert.ok(game.state.seen.colors.includes(item.color),'craving colour seen');
+   assert.ok(game.state.seen.sides.includes(item.sides),'craving sides seen');
+ });
+ // feeding: matching shape within merging distance is eaten
+ const craving=game.state.hungry.menu[0];
+ const meal=game.spawnShape(game.state.hungry.x,game.state.hungry.y,
+   craving.color,craving.sides,[...craving.attributes],false);
+ assert.strictEqual(game.tryFeedHungry(meal,false),true,'craving eaten');
+ assert.strictEqual(game.state.hungry.index,1,'gauge advanced one shape');
+ assert.strictEqual(game.state.hungry.cooldown,2,'digesting for 2 ticks');
+ const nextCraving=game.state.hungry.menu[1];
+ const earlyMeal=game.spawnShape(game.state.hungry.x,game.state.hungry.y,
+   nextCraving.color,nextCraving.sides,[...nextCraving.attributes],false);
+ assert.strictEqual(game.tryFeedHungry(earlyMeal,false),false,
+   'refused while cooling down');
+ earlyMeal.setPosition(0,0); // out of contact range
+ game.tick(false); game.tick(false);
+ assert.strictEqual(game.state.hungry.cooldown,0,'ready after 2 ticks');
+ // feeding shakes off feeder bots: their programs reset
+ const feederBot=game.addBot(600,500);
+ game.setBotProgram(feederBot,{color:nextCraving.color,sides:nextCraving.sides,
+   attributes:[...nextCraving.attributes],destX:0,destY:0,destType:'hungry'});
+ assert.ok(feederBot.data.program,'feeder programmed while ready');
+ earlyMeal.setPosition(game.state.hungry.x,game.state.hungry.y);
+ assert.strictEqual(game.tryFeedHungry(earlyMeal,false),true,'next craving eaten');
+ assert.strictEqual(feederBot.data.program,null,
+   'feeder program reset by cooldown');
+ // and a feeder can't be programmed mid-cooldown
+ game.setBotProgram(feederBot,{color:'red',sides:2,attributes:[],
+   destX:0,destY:0,destType:'hungry'});
+ assert.strictEqual(feederBot.data.program,null,
+   'no programming a feeder during cooldown');
+ // wrong shape is not eaten
+ const wrong=game.spawnShape(game.state.hungry.x,game.state.hungry.y,
+   craving.color==='red'?'blue':'red',2,[],false);
+ assert.strictEqual(game.tryFeedHungry(wrong,false),false,'wrong shape refused');
+ // reward: downgraded but multiplied, value ratio 2
+ const reward=game.buildReward([{color:'red',sides:6,attributes:[]}]);
+ assert.strictEqual(reward.length,10,'hexagon returns 10 pentagons');
+ assert.ok(reward.every(r=>r.sides===5&&r.color==='red'),'downgraded copies');
+ // completing the menu bursts and starts a new menu
+ game.state.hungry.menu=[{color:'red',sides:2,attributes:[]}];
+ game.state.hungry.index=0;
+ game.state.hungry.cooldown=0;
+ const beforeBurst=game.state.shapes.length;
+ const lastMeal=game.spawnShape(game.state.hungry.x,game.state.hungry.y,'red',2,[],false);
+ game.tryFeedHungry(lastMeal,false);
+ assert.ok(game.state.shapes.length>beforeBurst,'burst spawned shapes');
+ assert.strictEqual(game.state.bursts,1,'burst counted in stats');
+ assert.strictEqual(game.state.hungry.index,0,'new menu started');
+ assert.ok(game.state.hungry.menu.length>=4,'new menu generated');
+ assert.strictEqual(game.state.hungry.cooldown,8,'burst cooldown 8 ticks');
+ // offline completion waits for the player
+ game.state.hungry.menu=[{color:'red',sides:2,attributes:[]}];
+ game.state.hungry.index=0;
+ game.state.hungry.cooldown=0;
+ const offMeal=game.spawnShape(game.state.hungry.x,game.state.hungry.y,'red',2,[],false);
+ game.tryFeedHungry(offMeal,true);
+ assert.ok(game.state.hungry.pendingBurst,'offline burst pending');
+ const beforeRelease=game.state.shapes.length;
+ game.releasePendingBurst();
+ assert.ok(game.state.shapes.length>beforeRelease,'pending burst released');
+ assert.strictEqual(game.state.hungry.pendingBurst,null,'pending cleared');
+ // bot destination follows the hungry shape
+ game.state.hungry.cooldown=0;
+ const feeder=game.addBot(600,100);
+ game.setBotProgram(feeder,{color:'red',sides:2,attributes:[],
+   destX:0,destY:0,destType:'hungry'});
+ const dest=game.botDestination(feeder.data.program);
+ assert.strictEqual(dest.x,game.state.hungry.x+40,'hungry destination follows');
+ // hungry does not count toward bot cap; reset removes it
+ game.reset();
+ assert.strictEqual(game.state.hungry,null,'reset removes hungry shape');
+ assert.strictEqual(game.state.botsCrafted,0,'reset clears crafted count');
+ // 6th bot guarantee: random consumption without a forge bot
+ for(let i=0;i<5;i++) game.addBot(100+i*90,100);
+ game.state.botsCrafted=5;
+ game.forgeBotResult(400,300);
+ assert.ok(game.state.hungry,'hungry guaranteed by 6th bot');
+ assert.strictEqual(game.state.bots.length,4,'one of five consumed');
+ // tapping/dragging a bot pauses it and opens the menu; dismissing
+ // resumes its action without an animation jump
+ game.reset();
+ const pauseBotTest=game.addBot(100,100);
+ game.setBotProgram(pauseBotTest,{color:'red',sides:2,attributes:[],destX:400,destY:300});
+ pauseBotTest.phase='carry'; pauseBotTest.ticksLeft=1; pauseBotTest.fromX=100; pauseBotTest.fromY=100;
+ pauseBotTest.toX=360; pauseBotTest.toY=260; pauseBotTest.animStart=Date.now()-1000; pauseBotTest.animDuration=6000;
+ const animBefore=pauseBotTest.animStart;
+ game.openRadialMenu(pauseBotTest);
+ assert.ok(pauseBotTest.pausedAt,'menu pauses bot');
+ pauseBotTest.pausedAt=Date.now()-5000; // five seconds in the menu
+ game.closeRadialMenu();
+ assert.ok(pauseBotTest.animStart>=animBefore+4900,'animation clock shifted by pause');
+ assert.strictEqual(pauseBotTest.phase,'carry','action preserved after dismiss');
+ assert.strictEqual(pauseBotTest.pausedAt,null,'pause cleared on resume');
+ // carried shapes don't block taps on the bot underneath
+ game.reset();
+ const carrier=game.addBot(100,100);
+ game.setBotProgram(carrier,{color:'red',sides:2,attributes:[],destX:400,destY:300});
+ const carriedShape=game.spawnShape(100,100,'red',2,[],false);
+ carrier.targetId=carriedShape.id;
+ game.botPickup(carrier,false);
+ assert.ok(carriedShape.element._classes.has('carried-shape'),
+   'carried shape marked pointer-transparent');
+ carrier.phase='carry'; carrier.ticksLeft=0;
+ game.botDrop(carrier,false);
+ assert.ok(!carriedShape.element._classes.has('carried-shape'),
+   'dropped shape clickable again');
+ // menu colours follow the spawner slots
+ game.reset();
+ game.state.rngSlots=[0,1,2].map(()=>({color:'red',sides:6,attributes:['spawner']}));
+ game.state.seen={colors:['red','blue','yellow'],sides:[2,3,4,5,6],attributes:['spawner']};
+ for(let i=0;i<5;i++){
+   const menu=game.generateMenu();
+   assert.ok(menu.every(item=>item.color==='red'),'all-red slots, all-red menu');
+ }
  game.reset();
 console.log('ALL TESTS PASSED');
 })().catch(e=>{console.error(e);process.exit(1);});

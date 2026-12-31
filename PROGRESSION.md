@@ -2,9 +2,11 @@
 
 How the game currently unfolds, level by level: what the player is
 doing, what unlocks, and where the loop stops being interesting.
-Written 2026-12-30, after bots shipped to main. Times are rough
-lower bounds from the spawn maths (perfect play, no board-cap
-stalls); real play is slower.
+Written 2026-12-30, after bots and the hungry shape shipped to
+main. Times are rough lower bounds from the spawn maths (perfect
+play, no board-cap stalls, and mostly pre-hungry-shape); real play
+is slower, and the hungry shape's long-run acceleration still
+needs measuring.
 
 ## Level 1 — First hexagon (~18 minutes)
 
@@ -48,14 +50,24 @@ stalls); real play is slower.
   Unclogging the board when piles of intermediates hit the shape
   cap is part of the game here, not a failure state — the player
   tidies, the pipeline restarts.
-- **This is as far as the designed progression currently goes.**
+- **Unlocks along the way:** forging a bot goes wrong somewhere
+  between the 3rd and 6th bot and consumes an existing bot to
+  create the **hungry shape**: a wandering tri-coloured star with
+  a hidden 4–12-shape menu budgeted at ~25 minutes of slot
+  production, menu colours drawn from the spawner slots, 2-tick
+  digestion after each shape, 8 ticks after a burst, feeder-bot
+  programs resetting whenever a cooldown starts, and a 2x
+  downgraded-but-multiplied burst past the shape cap. It turns
+  the factory from a fixed pipeline into something the player
+  keeps retuning.
 
 ## Level 4 — Nine-sided spawners (the current wall)
 
 - **The next logical step:** point the bot workflow at building a
   pipeline that produces 9-sided spawner shapes, then retune it to
   merge 9-sided shapes up towards a mixable.
-- **Why it's dull:** nothing new unlocks on the way. A 9-sided
+- **Why it's dull:** apart from the hungry shape's recurring
+  menus, nothing new unlocks on the way. A 9-sided
   spawner shape embodies 40,320 spawner circles of one colour, each
   one starting as a plain hexagon through the forge. A balanced
   6-bot setup (spawner hexagons in the slots, three bots feeding
@@ -110,13 +122,15 @@ Levels 1–3 each end with an unlock that changes how the game is
 played, and the time between unlocks is filled with a loop that is
 itself getting faster or more interesting. Level 4 breaks the
 pattern: the gap between the bot fleet and the first 9-sided
-spawner (and on to mixable) is one long stretch of the same
-throughput with nothing new in it.
+spawner (and on to mixable) is one long stretch of throughput.
 
-So the next design problem is the stretch after bots: something
-that either shortens the road to 9-sided spawners and mixable
-shapes, or puts new decisions and unlocks along it, so the journey
-feels like levels 1–3 do. See the forge-wall item in TODO.md.
+The hungry shape (shipped 2026-12-30) is the first answer: it
+puts recurring decisions and a burst accelerator along that
+stretch without shortening the underlying road. What remains is
+to measure and tune it in real play — menu budget, ratio,
+cooldowns, feeder resets — and decide whether the stretch also
+needs another unlock or formula. See the forge-wall, formula and
+storage items in TODO.md.
 
 ## Times to each level (2026-12-30 calculations + simulations)
 
