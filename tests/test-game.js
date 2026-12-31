@@ -176,6 +176,8 @@ const game=ctx.__game;
    .filter(el=>el._classes.has('stat-column'));
  game.counter.renderStats();
  assert.strictEqual(statCols().length,3,'three primary stat columns');
+ assert.ok(game.counter.overlay.style.gridTemplateColumns
+   .startsWith('repeat(3,'),'explicit grid columns span the panel');
  assert.strictEqual(Object.keys(game.counter.bankSlotEls).length,3,
    'three primary bank slots');
  game.state.recordSeen({color:'green',sides:2,attributes:[]});

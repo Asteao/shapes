@@ -376,47 +376,54 @@ p {
     grid-row: 1;
     display: flex;
     flex-direction: column;
-    gap: 6px;
 }
 
 .stats-tab-row {
     display: flex;
-    gap: 6px;
+    align-items: stretch;
 }
 
-.stats-tab-row .stats-tab {
+.stats-tab-row + .stats-tab-row {
+    border-top: 1px solid var(--glass-border);
+}
+
+/* Tabs are plain icons divided by hairlines, centred in the
+   panel — no button boxes. */
+.stats-tab {
+    background: transparent;
+    border: none;
+    color: var(--text-color);
+    font: inherit;
     flex: 1;
-    min-height: 30px;
+    padding: 6px 0;
+    min-height: 32px;
+    cursor: pointer;
+    opacity: 0.45;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.stats-tab + .stats-tab {
+    border-left: 1px solid var(--glass-border);
+}
+
+.stats-tab.selected {
+    opacity: 1;
 }
 
 .stats-tab svg {
     display: block;
 }
 
-.stats-tab {
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid var(--glass-border);
-    border-radius: 8px;
-    color: var(--text-color);
-    font: inherit;
-    font-size: 0.8rem;
-    font-weight: 700;
-    padding: 4px 10px;
-    cursor: pointer;
-    opacity: 0.65;
+.stat-burst-row {
+    grid-column: 1 / -1;
     display: flex;
     align-items: center;
     justify-content: center;
-}
-
-.stats-tab.selected {
-    opacity: 1;
-    background: rgba(255, 255, 255, 0.22);
-    border-color: rgba(255, 255, 255, 0.55);
-}
-
-.stats-attr-tab {
-    padding: 5px 7px;
+    gap: 6px;
+    font-size: 0.9rem;
+    font-weight: 700;
 }
 
 .stat-column {

@@ -730,14 +730,14 @@ class ShapeCounter {
         return COLOR_WHEEL.filter(c => this.state.seen.colors.includes(c));
     }
 
-    renderBank() {
+    renderBank(row = 3) {
         this.bankSlotEls = {};
         this.seenColors().forEach((color, i) => {
             const slot = document.createElement('div');
             slot.classList.add('bank-slot');
             slot.dataset.color = color;
             slot.style.gridColumn = String(i + 1);
-            slot.style.gridRow = '3';
+            slot.style.gridRow = String(row);
             const stored = this.state.shapeBank[color];
             if (stored) {
                 const mini = createShapeElement(stored, 'bank-shape');
@@ -829,7 +829,7 @@ class ShapeCounter {
         header.appendChild(attrRow);
         this.attrPages().forEach(key => {
             const btn = document.createElement('button');
-            btn.classList.add('stats-tab', 'stats-attr-tab');
+            btn.classList.add('stats-tab');
             if (this.statsAttr === key) btn.classList.add('selected');
             btn.appendChild(createShapeElement(
                 { color: 'red', sides: 6,
@@ -850,7 +850,31 @@ class ShapeCounter {
             this.statsAttr = '';
         }
         this.overlay.innerHTML = '';
+        // Explicit columns so the tab header's 1 / -1 span covers
+        // the whole panel width (implicit columns would leave it
+        // squished into the first one).
+        this.overlay.style.gridTemplateColumns =
+            `repeat(${this.seenColors().length}, ` +
+            'minmax(38px, max-content))';
         this.overlay.appendChild(this.renderStatsTabs());
+
+        // Hungry-shape burst count sits between the tabs and the
+        // shape columns, once the player has met it.
+        const showBursts = this.state.hungry || this.state.bursts > 0;
+        if (showBursts) {
+            const row = document.createElement('div');
+            row.classList.add('stat-burst-row');
+            row.style.gridRow = '2';
+            const star = document.createElement('div');
+            star.classList.add('stat-burst-star');
+            star.innerHTML = hungryOutlineSVG(1);
+            const val = document.createElement('span');
+            val.textContent = this.state.bursts;
+            row.appendChild(star);
+            row.appendChild(val);
+            this.overlay.appendChild(row);
+        }
+        const statsRow = showBursts ? 3 : 2;
         const counts = this.statsCounts();
         const attrs = this.statsAttr ? this.statsAttr.split('+') : [];
 
@@ -858,7 +882,7 @@ class ShapeCounter {
             const colDiv = document.createElement('div');
             colDiv.classList.add('stat-column');
             colDiv.style.gridColumn = String(i + 1);
-            colDiv.style.gridRow = '2';
+            colDiv.style.gridRow = String(statsRow);
             const bySides = counts.get(color) || new Map();
             [...bySides.keys()].sort((a, b) => a - b).forEach(nSides => {
                 const item = document.createElement('div');
@@ -874,27 +898,7 @@ class ShapeCounter {
             this.overlay.appendChild(colDiv);
         });
 
-        // Hungry-shape bursts are cumulative, so they live on the
-        // Total view, once the player has met it.
-        if (this.statsView === 'total' &&
-            (this.state.hungry || this.state.bursts > 0)) {
-            const colDiv = document.createElement('div');
-            colDiv.classList.add('stat-column');
-            colDiv.style.gridColumn = String(this.seenColors().length + 1);
-            colDiv.style.gridRow = '2';
-            const item = document.createElement('div');
-            item.classList.add('stat-item');
-            const star = document.createElement('div');
-            star.classList.add('stat-burst-star');
-            star.innerHTML = hungryOutlineSVG(1);
-            const val = document.createElement('span');
-            val.textContent = this.state.bursts;
-            item.appendChild(star);
-            item.appendChild(val);
-            colDiv.appendChild(item);
-            this.overlay.appendChild(colDiv);
-        }
-        this.renderBank();
+        this.renderBank(statsRow + 1);
     }
 }
 
