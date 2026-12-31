@@ -122,7 +122,9 @@ the idea and the thinking around it before it evaporates.
     gauge. When the menu is generated, a **reward** is generated
     at the same time. It digests for **2 ticks** after each shape
     and **8 ticks** after a burst; while cooling down its centre
-    is empty and it will not eat.
+    is empty and it will not eat. The next menu is generated only
+    after the burst cooldown expires, so slot changes made while
+    cooling down shape it.
   - **Visibility:** both the menu and the reward are **hidden**.
     The only things shown are the next shape it wants (the
     craving icon) and how far along the menu you are. The gauge
@@ -280,6 +282,11 @@ the idea and the thinking around it before it evaporates.
 
 Things that look like open questions but aren't — recorded so they don't
 keep getting re-raised.
+
+- **Shapes always look the same.** Performance work may change how
+  shapes render, but the change applies at every board size — never
+  a different look past a shape-count threshold. (2026-12-31, after
+  a crowded-board shadow drop proved jarring and was reverted.)
 
 - **Spawner shapes merging up is intended progression.** Two spawner
   circles merge into a spawner triangle; slotted, it permanently

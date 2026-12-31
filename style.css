@@ -21,29 +21,29 @@ html {
     overflow: hidden;
 
     background: var(--bg-color);
-    background: linear-gradient(300deg, #0f0c29, #302b63, #24243e);
-    background-size: 180% 180%;
-    animation: gradient-animation 18s ease infinite;
     color: var(--text-color);
     font-family: 'Courier New', monospace;
 }
 
+body::before {
+    content: '';
+    position: fixed;
+    inset: -25%;
+    z-index: 0;
+    pointer-events: none;
+    background: linear-gradient(300deg, #0f0c29, #302b63, #24243e);
+    animation: gradient-animation 18s ease-in-out infinite alternate;
+    will-change: transform;
+}
+
 @keyframes gradient-animation {
-    0% {
-        background-position: 0% 50%;
-    }
-
-    50% {
-        background-position: 100% 50%;
-    }
-
-    100% {
-        background-position: 0% 50%;
-    }
+    from { transform: translate3d(-4%, 0, 0) scale(1); }
+    to { transform: translate3d(4%, -3%, 0) scale(1.08); }
 }
 
 #game-container {
     position: relative;
+    z-index: 1;
     width: 100%;
     height: 100%;
 }
@@ -64,11 +64,16 @@ p {
 
 .shape {
     position: absolute;
+    left: 0;
+    top: 0;
     width: 80px;
     height: 80px;
     cursor: grab;
+    /* Position rides in transform (compositor) rather than left/top
+       (layout + paint). --x/--y are set by Shape.setPosition. */
+    transform: translate3d(var(--x, 0px), var(--y, 0px), 0)
+        rotate(var(--shape-rotate, 0deg)) scale(var(--shape-scale, 1));
     transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), opacity 0.3s ease;
-    will-change: transform, left, top;
 
     /* Center content */
     display: flex;
@@ -78,17 +83,43 @@ p {
     /* Prevent default touch actions (scrolling) on the shape */
     touch-action: none;
 
-    /* Glassmorphism base (the shape itself will be clipped, so background needs to be on an inner element or the element itself if clipped) 
-       If we clip the element, the box-shadow might be clipped too depending on implementation.
-       Using filter: drop-shadow() on the parent is better for clipped shapes.
-    */
+}
+
+/* Baked shadow sprite (see shadowSprite in script.js): the soft
+   shadow / spawner outline pre-rendered once per shape kind and
+   texture-sampled by the GPU, instead of a drop-shadow filter
+   re-blurring every shape on every repaint. */
+.shape::before {
+    content: '';
+    position: absolute;
+    inset: -24px;
+    background-image: var(--shadow-sprite);
+    background-size: 100% 100%;
+    background-repeat: no-repeat;
+    pointer-events: none;
+}
+
+/* Only if canvas sprites are unavailable. */
+.shape.shadow-filter-fallback {
     filter: drop-shadow(0 0 10px rgba(0, 0, 0, 0.5));
+}
+
+.shape.spawner.shadow-filter-fallback {
+    filter: drop-shadow(2px 0 0 black) drop-shadow(-2px 0 0 black) drop-shadow(0 2px 0 black) drop-shadow(0 -2px 0 black) drop-shadow(0 0 2px rgba(0, 0, 0, 0.5));
 }
 
 .shape:active {
     cursor: grabbing;
-    transform: scale(1.1);
+    --shape-scale: 1.1;
     z-index: 1000;
+}
+
+/* Only shapes actually moving get a compositor layer hint; giving
+   every board shape will-change costs memory and layer overhead
+   exactly when a burst fills the board. */
+.shape.flying,
+.shape.carried-shape {
+    will-change: transform;
 }
 
 
@@ -142,7 +173,6 @@ p {
     background-repeat: no-repeat;
 }
 
-.shape.spawner,
 .preview-shape.spawner,
 .radial-icon.spawner,
 .radial-centre-icon.spawner,
@@ -157,8 +187,6 @@ p {
     width: 100%;
     height: 100%;
     background: var(--glass-bg);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
     border: 1px solid var(--glass-border);
     /* The color tint */
     position: relative;
@@ -166,20 +194,33 @@ p {
     transition: clip-path 0.5s ease-in-out, border-radius 0.5s ease-in-out, background 0.3s;
 }
 
+/* Glass blur only where shapes are few and small. Board shapes
+   deliberately skip backdrop-filter: at burst counts it dominates
+   frame time on a phone GPU. */
+.preview-shape .shape-inner,
+.mini-shape .shape-inner,
+.radial-icon .shape-inner,
+.radial-centre-icon .shape-inner,
+.bot-target-icon .shape-inner,
+.slot-icon .shape-inner {
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+
 /* Merge Animation */
 @keyframes pop-in {
     0% {
-        transform: scale(0);
+        transform: translate3d(var(--x, 0px), var(--y, 0px), 0) scale(0);
         opacity: 0;
     }
 
     60% {
-        transform: scale(1.2);
+        transform: translate3d(var(--x, 0px), var(--y, 0px), 0) scale(1.2);
         opacity: 1;
     }
 
     100% {
-        transform: scale(1);
+        transform: translate3d(var(--x, 0px), var(--y, 0px), 0) scale(1);
         opacity: 1;
     }
 }
@@ -770,13 +811,16 @@ p {
 /* Bot shapes: tri-coloured triangle outline, target icon inside */
 .bot-shape {
     position: absolute;
+    left: 0;
+    top: 0;
     width: 80px;
     height: 80px;
     cursor: grab;
     touch-action: none;
     z-index: 1200;
     filter: drop-shadow(0 0 10px rgba(0, 0, 0, 0.5));
-    transition: transform 0.2s ease;
+    transform: translate3d(var(--x, 0px), var(--y, 0px), 0)
+        rotate(var(--bot-rotate, 0deg));
 }
 
 .bot-shape > svg {
@@ -969,6 +1013,8 @@ p {
 /* The hungry shape: tri-coloured star, craving icon, gauge outline */
 .hungry-shape {
     position: absolute;
+    left: 0;
+    top: 0;
     width: 80px;
     height: 80px;
     /* Above the forge layer (2000): it spawns in the wheel centre
@@ -976,7 +1022,8 @@ p {
     z-index: 2100;
     pointer-events: none;
     filter: drop-shadow(0 0 10px rgba(0, 0, 0, 0.5));
-    transition: left 3s linear, top 3s linear;
+    transform: translate3d(var(--x, 0px), var(--y, 0px), 0);
+    transition: transform 3s linear;
 }
 
 .hungry-shape > svg {
@@ -992,9 +1039,9 @@ p {
 }
 
 @keyframes hungry-pulse {
-    0% { transform: scale(1); }
-    40% { transform: scale(1.18); }
-    100% { transform: scale(1); }
+    0% { transform: translate3d(var(--x, 0px), var(--y, 0px), 0) scale(1); }
+    40% { transform: translate3d(var(--x, 0px), var(--y, 0px), 0) scale(1.18); }
+    100% { transform: translate3d(var(--x, 0px), var(--y, 0px), 0) scale(1); }
 }
 
 /* Eaten shape shrinking into the hungry shape's centre */

@@ -49,8 +49,25 @@ function slotDataOf(shape) {
     };
 }
 
+let pendingSaveState = null;
+let saveQueued = false;
 function saveState(state) {
+    pendingSaveState = state;
+    if (saveQueued) return;
+    saveQueued = true;
+    queueMicrotask(flushSaveState);
+}
+function flushSaveState() {
+    saveQueued = false;
+    if (!pendingSaveState) return;
+    const state = pendingSaveState;
+    pendingSaveState = null;
     StorageService.save(state.toJSON());
+}
+// Attribute identity as a comparable key, computed once per shape
+// instead of sorting + JSON-stringifying on every comparison.
+function attrKey(attributes) {
+    return [...(attributes || [])].sort().join('+');
 }
 // Two mixable circles mix only if their colours are two steps apart
 // on the wheel; the result is the colour between them (red + yellow =
@@ -356,7 +373,7 @@ function parseImportedState(text) {
         const pending = Array.isArray(h.pendingBurst)
             ? h.pendingBurst.map(d => validateShapeData(d, false)) : null;
         if (!Number.isFinite(h.x) || !Number.isFinite(h.y) ||
-            !menu.length || menu.length > 12 || menu.some(d => !d) ||
+            menu.length > 12 || menu.some(d => !d) ||
             (pending && (pending.length > 300 || pending.some(d => !d)))) {
             throw new Error('That save has a hungry shape this version does not understand.');
         }
@@ -413,7 +430,7 @@ class StorageService {
     }
 }
 
-function polygonClipPath(sides) {
+function polygonPoints(sides) {
     // Regular polygon vertices, starting from the top; squares are
     // rotated 45 degrees so their sides are axis-aligned. Odd-sided
     // polygons have no bottom vertex, so their bounding box sits
@@ -430,9 +447,90 @@ function polygonClipPath(sides) {
     const ys = points.map(pt => pt[1]);
     const dx = 50 - (Math.min(...xs) + Math.max(...xs)) / 2;
     const dy = 50 - (Math.min(...ys) + Math.max(...ys)) / 2;
-    const vertices = points.map(([x, y]) =>
-        `${(x + dx).toFixed(1)}% ${(y + dy).toFixed(1)}%`);
+    return points.map(([x, y]) => [x + dx, y + dy]);
+}
+
+function polygonClipPath(sides) {
+    const vertices = polygonPoints(sides).map(([x, y]) =>
+        `${x.toFixed(1)}% ${y.toFixed(1)}%`);
     return `polygon(${vertices.join(', ')})`;
+}
+
+// Board-shape shadows, baked once per (sides, spawner) into a
+// sprite the GPU can texture-sample. A CSS drop-shadow filter
+// re-renders an offscreen blur for every shape whenever the board
+// repaints — at burst counts that alone halves the frame rate on
+// a phone, however idle the CPU looks. The sprite is the same
+// shadow/outline, pre-rendered: plain shapes get the soft
+// drop-shadow, spawner shapes the black outline plus its slight
+// shadow. At most 22 sprites exist (11 side counts x 2 kinds),
+// shared by every shape on the board.
+const shadowSprites = new Map();
+function shadowSprite(sides, spawner) {
+    const key = `${sides}:${spawner ? 'spawner' : 'plain'}`;
+    if (shadowSprites.has(key)) return shadowSprites.get(key);
+    let url = null;
+    try {
+        const scale = 2; // crisp on high-density phone screens
+        const pad = 24; // room for the blur, in CSS px
+        const size = SHAPE_SIZE + pad * 2;
+        const canvas = document.createElement('canvas');
+        canvas.width = size * scale;
+        canvas.height = size * scale;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+            ctx.scale(scale, scale);
+            const path = () => {
+                ctx.beginPath();
+                if (sides === 2) {
+                    ctx.arc(pad + SHAPE_HALF, pad + SHAPE_HALF,
+                        SHAPE_HALF, 0, Math.PI * 2);
+                } else {
+                    polygonPoints(sides).forEach(([x, y], i) => {
+                        const px = pad + x * SHAPE_SIZE / 100;
+                        const py = pad + y * SHAPE_SIZE / 100;
+                        if (i === 0) ctx.moveTo(px, py);
+                        else ctx.lineTo(px, py);
+                    });
+                    ctx.closePath();
+                }
+            };
+            if (spawner) {
+                // Black outline: a stroke centred on the edge, the
+                // inner half covered by the shape itself.
+                path();
+                ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+                // Shadow blur/offset are in device pixels, not
+                // transformed by ctx.scale — multiply by hand.
+                ctx.shadowBlur = 2 * scale;
+                ctx.strokeStyle = 'black';
+                // 1px thicker than the original outline: the
+                // stroke is centred on the edge, so ~3px shows
+                // outside the shape.
+                ctx.lineWidth = 6;
+                ctx.lineJoin = 'round';
+                ctx.stroke();
+            } else {
+                // Soft shadow only: draw the silhouette off-canvas
+                // and let its shadow land in place, so no solid
+                // fill darkens the translucent shape.
+                ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+                ctx.shadowBlur = 10 * scale;
+                ctx.shadowOffsetX = size * scale;
+                ctx.fillStyle = 'black';
+                ctx.save();
+                ctx.translate(-size, 0);
+                path();
+                ctx.fill();
+                ctx.restore();
+            }
+            url = canvas.toDataURL();
+        }
+    } catch (e) {
+        url = null; // fall back to the CSS filter
+    }
+    shadowSprites.set(key, url);
+    return url;
 }
 
 // The one way a shape gets drawn: board shapes, panel previews and
@@ -445,6 +543,11 @@ function createShapeElement(data, className) {
     if (hasAttr(data, 'spawner')) el.classList.add('spawner');
     if (hasAttr(data, 'mixable')) el.classList.add('mixable');
     el.style.setProperty('--shape-color', COLOR_HEX[data.color] || '#ffffff');
+    if (className === 'shape') {
+        const sprite = shadowSprite(data.sides, hasAttr(data, 'spawner'));
+        if (sprite) el.style.setProperty('--shadow-sprite', `url("${sprite}")`);
+        else el.classList.add('shadow-filter-fallback');
+    }
 
     const inner = document.createElement('div');
     inner.classList.add('shape-inner');
@@ -458,13 +561,17 @@ function createShapeElement(data, className) {
 }
 
 class Shape {
-    constructor(x, y, color, sides, id = null, attributes = []) {
+    constructor(x, y, color, sides, id = null, attributes = [], data = null) {
         this.id = id || Math.random().toString(36).substr(2, 9);
         this.x = x;
         this.y = y;
         this.color = color;
         this.sides = sides; // 2 for circle, 3 for triangle, 4 square, etc.
         this.attributes = attributes;
+        this.attrKey = attrKey(attributes);
+        // The saved record for this shape, kept in sync by
+        // setPosition so per-frame code never searches state.shapes.
+        this.data = data || { id: this.id, x, y, color, sides, attributes };
         this.width = SHAPE_SIZE;
         this.height = SHAPE_SIZE;
         this.element = null;
@@ -475,8 +582,13 @@ class Shape {
     init() {
         this.element = createShapeElement(this, 'shape');
         this.element.classList.add('spawn-anim');
-        this.element.style.left = `${this.x}px`;
-        this.element.style.top = `${this.y}px`;
+        // A filled-forwards pop-in would otherwise override the
+        // transform forever (active scale, flight rotation).
+        this.element.addEventListener('animationend', () => {
+            this.element.classList.remove('spawn-anim', 'merge-anim');
+        });
+        this.element.style.setProperty('--x', `${this.x}px`);
+        this.element.style.setProperty('--y', `${this.y}px`);
         this.element.dataset.id = this.id;
         CONTAINER.appendChild(this.element);
     }
@@ -484,8 +596,10 @@ class Shape {
     setPosition(x, y) {
         this.x = x;
         this.y = y;
-        this.element.style.left = `${x}px`;
-        this.element.style.top = `${y}px`;
+        this.data.x = x;
+        this.data.y = y;
+        this.element.style.setProperty('--x', `${x}px`);
+        this.element.style.setProperty('--y', `${y}px`);
     }
 
     destroy() {
@@ -1430,22 +1544,30 @@ function botOutlineSVG() {
 function createBotElement(botData) {
     const el = document.createElement('div');
     el.classList.add('bot-shape');
+    el.addEventListener('animationend', () => {
+        el.classList.remove('spawn-anim');
+    });
     el.dataset.botId = botData.id;
     el.innerHTML = botOutlineSVG();
     if (botData.program) {
         const icon = createShapeElement(botData.program, 'bot-target-icon');
         el.appendChild(icon);
     }
-    el.style.left = `${botData.x}px`;
-    el.style.top = `${botData.y}px`;
+    el.style.setProperty('--x', `${botData.x}px`);
+    el.style.setProperty('--y', `${botData.y}px`);
     return el;
 }
 
+const programAttrKeys = new WeakMap();
 function programMatches(program, shapeData) {
-    return program.color === shapeData.color &&
-        program.sides === shapeData.sides &&
-        JSON.stringify([...program.attributes].sort()) ===
-            JSON.stringify([...(shapeData.attributes || [])].sort());
+    if (program.color !== shapeData.color ||
+        program.sides !== shapeData.sides) return false;
+    let key = programAttrKeys.get(program);
+    if (key === undefined) {
+        key = attrKey(program.attributes);
+        programAttrKeys.set(program, key);
+    }
+    return key === (shapeData.attrKey ?? attrKey(shapeData.attributes));
 }
 
 // The hungry shape: a tri-coloured 6-pointed star — two bot
@@ -1494,6 +1616,8 @@ class Game {
         this.runtimeShapes = new Map(); // id -> Shape
         this.bots = new Map(); // id -> bot runtime {data, el, phase, ...}
         this.botAnimRunning = false;
+        this.flyingShapes = new Map(); // shape -> flight state, one shared loop
+        this.flightAnimRunning = false;
         this.programmingBot = null; // bot whose radial menu is open (paused)
         this.destinationPick = null;
         this.draggedBot = null; // {botId, program} awaiting a destination tap
@@ -1538,7 +1662,9 @@ class Game {
         window.addEventListener('pointercancel', (e) => this.onPointerCancel(e));
         window.addEventListener('resize', () => this.clampIntoView());
 
+        window.addEventListener('pagehide', flushSaveState);
         document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') flushSaveState();
             if (document.visibilityState === 'visible') {
                 this.processOfflineSpawns();
                 this.releasePendingBurst();
@@ -1565,7 +1691,7 @@ class Game {
 
     rehydrateShapes() {
         this.state.shapes.forEach(data => {
-            const shape = new Shape(data.x, data.y, data.color, data.sides, data.id, data.attributes);
+            const shape = new Shape(data.x, data.y, data.color, data.sides, data.id, data.attributes, data);
             this.runtimeShapes.set(data.id, shape);
         });
     }
@@ -1585,8 +1711,6 @@ class Game {
             const x = clamp(shape.x, maxX), y = clamp(shape.y, maxY);
             if (x === shape.x && y === shape.y) return;
             shape.setPosition(x, y);
-            const data = this.state.shapes.find(d => d.id === shape.id);
-            if (data) { data.x = x; data.y = y; }
             moved = true;
         });
         this.bots.forEach(bot => {
@@ -1615,8 +1739,7 @@ class Game {
             if (x === bot.data.x && y === bot.data.y) return;
             bot.data.x = x; bot.data.y = y;
             bot.fromX = x; bot.fromY = y; bot.toX = x; bot.toY = y;
-            bot.el.style.left = `${x}px`;
-            bot.el.style.top = `${y}px`;
+            this.positionBot(bot);
             moved = true;
         });
         if (this.state.hungry) {
@@ -1646,7 +1769,25 @@ class Game {
         const h = this.state.hungry;
         if (h && h.cooldown > 0) {
             h.cooldown--;
-            if (!h.cooldown) this.renderHungry(); // craving shows again
+            if (!h.cooldown) {
+                // The next menu is generated only now, after the
+                // burst cooldown, so slot changes made while
+                // cooling down shape it. An empty menu means
+                // "awaiting generation"; a pending offline burst
+                // holds generation until it is released.
+                if (!h.menu.length && !h.pendingBurst) {
+                    h.menu = this.generateMenu();
+                    h.index = 0;
+                }
+                this.renderHungry(); // craving shows again
+            }
+        } else if (h && !h.menu.length && !h.pendingBurst) {
+            // A save with no menu and no cooldown (hand-made, or
+            // from a version that cleared it differently) heals
+            // itself instead of leaving the hungry shape stuck.
+            h.menu = this.generateMenu();
+            h.index = 0;
+            this.renderHungry();
         }
         this.spawnRoll();
         this.botTick(instant);
@@ -1693,7 +1834,7 @@ class Game {
         this.state.lastActiveTime = Date.now();
 
         // Create Runtime Shape
-        const shape = new Shape(x, y, color, sides, id, attributes);
+        const shape = new Shape(x, y, color, sides, id, attributes, shapeData);
         this.runtimeShapes.set(id, shape);
 
         this.refreshCounter();
@@ -1752,8 +1893,6 @@ class Game {
             const shape = this.runtimeShapes.get(bot.carryingId);
             if (shape) {
                 shape.setPosition(bot.data.x, bot.data.y);
-                const d = this.state.shapes.find(s => s.id === shape.id);
-                if (d) { d.x = bot.data.x; d.y = bot.data.y; }
                 shape.element.style.zIndex = '';
                 shape.element.classList.remove('carried-shape');
                 shape.element.style.transition = '';
@@ -1917,8 +2056,8 @@ class Game {
     positionHungry(instant = false) {
         if (!this.hungryEl || !this.state.hungry) return;
         if (instant) this.hungryEl.style.transition = 'none';
-        this.hungryEl.style.left = `${this.state.hungry.x}px`;
-        this.hungryEl.style.top = `${this.state.hungry.y}px`;
+        this.hungryEl.style.setProperty('--x', `${this.state.hungry.x}px`);
+        this.hungryEl.style.setProperty('--y', `${this.state.hungry.y}px`);
         if (instant) {
             // Restore the wander transition after the jump lands.
             const el = this.hungryEl;
@@ -1954,15 +2093,16 @@ class Game {
         const craving = h.menu[h.index];
         if (!craving) return;
         const centre = this.hungryCentre();
+        const carriedIds = new Set();
+        this.bots.forEach(bot => { if (bot.carryingId) carriedIds.add(bot.carryingId); });
         for (const shape of this.runtimeShapes.values()) {
             if (shape === this.draggedShape) continue;
-            if (shape.element.classList.contains('flying')) continue;
-            let carried = false;
-            this.bots.forEach(bot => { if (bot.carryingId === shape.id) carried = true; });
-            if (carried) continue;
+            if (this.flyingShapes.has(shape)) continue;
+            if (carriedIds.has(shape.id)) continue;
             if (!programMatches(craving, shape)) continue;
-            if (Math.hypot(shape.x + SHAPE_HALF - centre.x,
-                shape.y + SHAPE_HALF - centre.y) < SHAPE_SIZE) {
+            const dx = shape.x + SHAPE_HALF - centre.x;
+            const dy = shape.y + SHAPE_HALF - centre.y;
+            if (dx * dx + dy * dy < SHAPE_SIZE * SHAPE_SIZE) {
                 this.eatShape(shape, instant);
                 break;
             }
@@ -1998,13 +2138,16 @@ class Game {
             h.cooldown = HUNGRY_BURST_COOLDOWN;
             this.state.bursts++;
             const reward = this.buildReward(h.menu);
+            // No next menu yet: it is generated after the burst
+            // cooldown (see tick), from the slots as they stand
+            // then.
+            h.menu = [];
+            h.index = 0;
             if (instant) {
                 // A burst earned offline waits for the player.
                 h.pendingBurst = reward;
             } else {
                 this.burstReward(reward);
-                h.menu = this.generateMenu();
-                h.index = 0;
             }
         }
         this.resetHungryFeeders();
@@ -2046,8 +2189,10 @@ class Game {
         const reward = h.pendingBurst;
         h.pendingBurst = null;
         this.burstReward(reward);
-        h.menu = this.generateMenu();
-        h.index = 0;
+        if (!h.cooldown && !h.menu.length) {
+            h.menu = this.generateMenu();
+            h.index = 0;
+        }
         this.renderHungry();
         saveState(this.state);
     }
@@ -2104,8 +2249,6 @@ class Game {
             bot.carryingId = null;
             if (shape) {
                 shape.setPosition(bot.data.x, bot.data.y);
-                const d = this.state.shapes.find(s => s.id === shape.id);
-                if (d) { d.x = bot.data.x; d.y = bot.data.y; }
                 shape.element.style.zIndex = '';
                 shape.element.classList.remove('carried-shape');
                 shape.element.style.transition = '';
@@ -2116,7 +2259,7 @@ class Game {
         // A bot stopped mid-move keeps its travel tilt otherwise:
         // nothing clears it until its next arrival, which a stopped
         // bot never makes.
-        bot.el.style.transform = '';
+        bot.el.style.setProperty('--bot-rotate', '0deg');
         this.setBotProgram(bot, null);
     }
 
@@ -2155,10 +2298,27 @@ class Game {
         const dest = this.botDestination(program);
         // A hexagon near the forge still needs delivering into it;
         // anything else already at the destination is left alone.
-        const atDest = (x, y) =>
-            !(program.destType === 'forge' && program.sides === 6) &&
-            Math.hypot(x + SHAPE_HALF - dest.x, y + SHAPE_HALF - dest.y) < SHAPE_SIZE;
-        const list = [];
+        const atDest = (x, y) => {
+            if (program.destType === 'forge' && program.sides === 6) return false;
+            const dx = x + SHAPE_HALF - dest.x;
+            const dy = y + SHAPE_HALF - dest.y;
+            return dx * dx + dy * dy < SHAPE_SIZE * SHAPE_SIZE;
+        };
+        // Only the nearest candidate is ever used, so track it
+        // directly instead of collecting and sorting every match —
+        // at burst counts most of the board can match.
+        const c = this.botCentre(bot);
+        let best = null;
+        let bestDist = Infinity;
+        const consider = (id, x, y) => {
+            const dx = x - c.x;
+            const dy = y - c.y;
+            const dist = dx * dx + dy * dy;
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = { id, x, y };
+            }
+        };
         // Runtime positions, not saved ones: a shape launched from
         // the forge keeps its launch point in the save until it
         // settles, so saved positions can point at the wheel while
@@ -2168,21 +2328,18 @@ class Game {
             if (!programMatches(program, shape)) return;
             if (busy.has(shape.id)) return;
             if (this.draggedShape === shape) return;
-            if (shape.element.classList.contains('flying')) return;
+            if (this.flyingShapes.has(shape)) return;
             if (atDest(shape.x, shape.y)) return;
-            list.push({ id: shape.id, x: shape.x, y: shape.y });
+            consider(shape.id, shape.x, shape.y);
         });
         if (program.destType !== 'forge' && this.state.hexSlot &&
             programMatches(program, this.state.hexSlot) && !busy.has('forge')) {
             const centre = this.forge.wheelCentre();
             const fx = centre.x - SHAPE_HALF;
             const fy = centre.y - SHAPE_HALF;
-            if (!atDest(fx, fy)) list.push({ id: 'forge', x: fx, y: fy });
+            if (!atDest(fx, fy)) consider('forge', fx, fy);
         }
-        const c = this.botCentre(bot);
-        list.sort((a, b) =>
-            Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y));
-        return list;
+        return best ? [best] : [];
     }
 
     startBotMove(bot, toX, toY, ticks, phase, instant) {
@@ -2204,15 +2361,11 @@ class Game {
     }
 
     positionBot(bot) {
-        bot.el.style.left = `${bot.data.x}px`;
-        bot.el.style.top = `${bot.data.y}px`;
+        bot.el.style.setProperty('--x', `${bot.data.x}px`);
+        bot.el.style.setProperty('--y', `${bot.data.y}px`);
         if (bot.carryingId) {
             const shape = this.runtimeShapes.get(bot.carryingId);
-            if (shape) {
-                shape.setPosition(bot.data.x, bot.data.y);
-                const d = this.state.shapes.find(s => s.id === shape.id);
-                if (d) { d.x = bot.data.x; d.y = bot.data.y; }
-            }
+            if (shape) shape.setPosition(bot.data.x, bot.data.y);
         }
     }
 
@@ -2236,7 +2389,7 @@ class Game {
                 const dy = bot.toY - bot.fromY;
                 if (Math.hypot(dx, dy) > 1) {
                     const tilt = Math.max(-18, Math.min(18, dx * 0.05));
-                    bot.el.style.transform = `rotate(${tilt}deg)`;
+                    bot.el.style.setProperty('--bot-rotate', `${tilt}deg`);
                 }
                 this.positionBot(bot);
             });
@@ -2316,7 +2469,7 @@ class Game {
             bot.data.x = bot.toX;
             bot.data.y = bot.toY;
             this.positionBot(bot);
-            bot.el.style.transform = '';
+            bot.el.style.setProperty('--bot-rotate', '0deg');
             if (bot.phase === 'fetch') this.botPickup(bot, instant);
             else if (bot.phase === 'carry' || bot.phase === 'wait') this.botDrop(bot, instant);
             else this.planBot(bot, instant); // return: wait/plan at home
@@ -2392,8 +2545,6 @@ class Game {
                 shape.element.classList.remove('carried-shape');
             shape.element.style.transition = '';
             shape.setPosition(bot.data.x, bot.data.y);
-            const d = this.state.shapes.find(s => s.id === shape.id);
-            if (d) { d.x = bot.data.x; d.y = bot.data.y; }
             // Dropped within merging distance of the hungry shape:
             // eaten if it matches the craving. A wrong shape just
             // piles up where the hungry shape was — an improperly
@@ -2459,7 +2610,7 @@ class Game {
         // without reprogramming resumes the current action.
         if (!bot.pausedAt) bot.pausedAt = Date.now();
         // Paused for programming: sit upright, not frozen mid-tilt.
-        bot.el.style.transform = '';
+        bot.el.style.setProperty('--bot-rotate', '0deg');
         const current = bot.data.program;
         this.radialSelection = current
             ? { color: current.color, sides: current.sides, attributes: [...current.attributes] }
@@ -2722,34 +2873,34 @@ class Game {
         this.flyShape(shape, vx, vy, instant);
     }
 
+    // One physics step for a flying shape; returns true once it
+    // has settled. Top-down pool table: no gravity, just cloth
+    // friction strong enough to stop within a wall bounce or two.
+    stepFlight(shape, flight, dt) {
+        const friction = Math.exp(-1.5 * dt);
+        flight.vx *= friction;
+        flight.vy *= friction;
+        shape.x += flight.vx * dt;
+        shape.y += flight.vy * dt;
+        const maxX = window.innerWidth - SHAPE_SIZE;
+        const maxY = window.innerHeight - SHAPE_SIZE;
+        if (shape.x < 0) { shape.x = 0; flight.vx = -flight.vx * 0.78; }
+        if (shape.x > maxX) { shape.x = maxX; flight.vx = -flight.vx * 0.78; }
+        if (shape.y < 0) { shape.y = 0; flight.vy = -flight.vy * 0.78; }
+        if (shape.y > maxY) { shape.y = maxY; flight.vy = -flight.vy * 0.78; }
+        flight.rotation += flight.vx * dt * 0.25;
+        return flight.vx * flight.vx + flight.vy * flight.vy < 55 * 55;
+    }
+
+    settleFlight(shape) {
+        shape.element.classList.remove('flying');
+        shape.element.style.setProperty('--shape-rotate', '0deg');
+        shape.setPosition(shape.x, shape.y);
+        this.checkMerge(shape);
+    }
+
     flyShape(shape, vx, vy, instant = false) {
-        const settle = () => {
-            shape.element.classList.remove('flying');
-            shape.element.style.transform = '';
-            const data = this.state.shapes.find(d => d.id === shape.id);
-            if (data) { data.x = shape.x; data.y = shape.y; }
-            saveState(this.state);
-            this.checkMerge(shape);
-        };
-        // One physics step; returns true once the shape has settled.
-        let rotation = 0;
-        const stepPhysics = (dt) => {
-            // Top-down pool table: no gravity, just cloth friction
-            // strong enough to stop within a wall bounce or two.
-            const friction = Math.exp(-1.5 * dt);
-            vx *= friction;
-            vy *= friction;
-            shape.x += vx * dt;
-            shape.y += vy * dt;
-            const maxX = window.innerWidth - SHAPE_SIZE;
-            const maxY = window.innerHeight - SHAPE_SIZE;
-            if (shape.x < 0) { shape.x = 0; vx = -vx * 0.78; }
-            if (shape.x > maxX) { shape.x = maxX; vx = -vx * 0.78; }
-            if (shape.y < 0) { shape.y = 0; vy = -vy * 0.78; }
-            if (shape.y > maxY) { shape.y = maxY; vy = -vy * 0.78; }
-            rotation += vx * dt * 0.25;
-            return Math.hypot(vx, vy) < 55;
-        };
+        const flight = { vx, vy, rotation: 0, start: Date.now() };
         if (instant) {
             // Offline catch-up steps whole ticks synchronously, so
             // the flight has to resolve synchronously too. Leaving
@@ -2758,28 +2909,56 @@ class Game {
             // then fling them all out at once on return — merging
             // wherever they happen to land, unsorted.
             for (let t = 0; t < 5; t += 1 / 60) {
-                if (stepPhysics(1 / 60)) break;
+                if (this.stepFlight(shape, flight, 1 / 60)) break;
             }
-            shape.setPosition(shape.x, shape.y);
-            settle();
+            this.settleFlight(shape);
+            saveState(this.state);
             return;
         }
-        if (typeof requestAnimationFrame !== 'function') { settle(); return; }
+        if (typeof requestAnimationFrame !== 'function') {
+            this.settleFlight(shape);
+            saveState(this.state);
+            return;
+        }
+        // Every flying shape shares one animation loop. A burst can
+        // put 150+ shapes in the air at once; one rAF callback per
+        // shape meant 150 style writes and 150 save/merge settles
+        // scattered across the frame.
         shape.element.classList.add('flying');
+        this.flyingShapes.set(shape, flight);
+        this.animateFlights();
+    }
+
+    animateFlights() {
+        if (this.flightAnimRunning ||
+            typeof requestAnimationFrame !== 'function') return;
+        this.flightAnimRunning = true;
         let last = Date.now();
-        const start = last;
         const step = () => {
             const now = Date.now();
             const dt = Math.min(0.033, (now - last) / 1000);
             last = now;
-            const done = stepPhysics(dt);
-            shape.setPosition(shape.x, shape.y);
-            shape.element.style.transform = `rotate(${rotation}deg)`;
-            if (done || now - start > 5000) {
-                settle();
-                return;
-            }
-            requestAnimationFrame(step);
+            const settled = [];
+            this.flyingShapes.forEach((flight, shape) => {
+                if (this.runtimeShapes.get(shape.id) !== shape) {
+                    settled.push(shape); // board was reset/imported mid-flight
+                    return;
+                }
+                const done = this.stepFlight(shape, flight, dt);
+                shape.setPosition(shape.x, shape.y);
+                shape.element.style.setProperty(
+                    '--shape-rotate', `${flight.rotation}deg`);
+                if (done || now - flight.start > 5000) settled.push(shape);
+            });
+            settled.forEach(shape => {
+                this.flyingShapes.delete(shape);
+                if (this.runtimeShapes.get(shape.id) === shape) {
+                    this.settleFlight(shape);
+                }
+            });
+            if (settled.length) saveState(this.state);
+            if (this.flyingShapes.size) requestAnimationFrame(step);
+            else this.flightAnimRunning = false;
         };
         requestAnimationFrame(step);
     }
@@ -2907,11 +3086,6 @@ class Game {
         }
         if (this.dragStart) {
             shape.setPosition(this.dragStart.x, this.dragStart.y);
-            const shapeData = this.state.shapes.find(d => d.id === shape.id);
-            if (shapeData) {
-                shapeData.x = this.dragStart.x;
-                shapeData.y = this.dragStart.y;
-            }
         }
         saveState(this.state);
     }
@@ -2967,11 +3141,6 @@ class Game {
         }
 
         shape.setPosition(best.x, best.y);
-        const shapeData = this.state.shapes.find(d => d.id === shape.id);
-        if (shapeData) {
-            shapeData.x = best.x;
-            shapeData.y = best.y;
-        }
         // It landed on the board like any other drop, so it can merge.
         this.checkMerge(shape);
         saveState(this.state);
@@ -3100,7 +3269,7 @@ class Game {
                 // Any press pauses the bot in place straight away,
                 // so a moving bot can actually be caught.
                 if (!bot.pausedAt) bot.pausedAt = Date.now();
-                bot.el.style.transform = '';
+                bot.el.style.setProperty('--bot-rotate', '0deg');
                 this.botPress = {
                     bot, pointerId: e.pointerId,
                     startX: e.clientX, startY: e.clientY,
@@ -3208,13 +3377,6 @@ class Game {
         const y = e.clientY - this.dragOffset.y;
 
         this.draggedShape.setPosition(x, y);
-
-        // Update State Position
-        const shapeData = this.state.shapes.find(s => s.id === this.draggedShape.id);
-        if (shapeData) {
-            shapeData.x = x;
-            shapeData.y = y;
-        }
     }
 
     onPointerUp(e) {
@@ -3351,25 +3513,27 @@ class Game {
         const needed = shape.sides;
         const busyIds = new Set();
         this.bots.forEach(bot => { if (bot.carryingId) busyIds.add(bot.carryingId); });
-        const candidates = Array.from(this.runtimeShapes.values()).filter(s => {
-            if (s === shape) return false;
-            if (busyIds.has(s.id)) return false;
-            if (this.draggedShape && s === this.draggedShape && s !== shape) return false;
-            // Basic checks
-            if (s.sides !== shape.sides || s.color !== shape.color) return false;
-
-            // Attribute check (exact match required)
-            const a1 = [...s.attributes].sort();
-            const a2 = [...shape.attributes].sort();
-            if (JSON.stringify(a1) !== JSON.stringify(a2)) return false;
-
-            return this.isTouching(shape, s);
-        });
+        const touching = (s) => {
+            const dx = s.x - shape.x;
+            const dy = s.y - shape.y;
+            return dx * dx + dy * dy < SHAPE_SIZE * SHAPE_SIZE;
+        };
+        // Stop scanning once enough merge partners are found: at
+        // burst counts a settled shape can have 100+ identical
+        // neighbours, and only `needed - 1` of them are used.
+        const candidates = [];
+        for (const s of this.runtimeShapes.values()) {
+            if (candidates.length >= needed - 1) break;
+            if (s === shape || busyIds.has(s.id)) continue;
+            if (this.draggedShape && s === this.draggedShape) continue;
+            if (s.sides !== shape.sides || s.color !== shape.color) continue;
+            if (s.attrKey !== shape.attrKey) continue;
+            if (touching(s)) candidates.push(s);
+        }
 
         // We need (needed - 1) more shapes, because we have 'shape' itself.
         if (candidates.length >= needed - 1) {
-            // We have a match!
-            const shapesToMerge = [shape, ...candidates.slice(0, needed - 1)];
+            const shapesToMerge = [shape, ...candidates];
 
             // Calculate center
             let sumX = 0, sumY = 0;
@@ -3384,7 +3548,6 @@ class Game {
             shapesToMerge.forEach(s => {
                 s.destroy();
                 this.runtimeShapes.delete(s.id);
-                // Remove from state
                 const idx = this.state.shapes.findIndex(d => d.id === s.id);
                 if (idx > -1) this.state.shapes.splice(idx, 1);
             });
@@ -3409,17 +3572,22 @@ class Game {
         // a plain circle of the colour between them. Same-colour
         // mixable circles merge up normally, above, so that takes
         // priority when both are touching.
-        const isMixable = s => s.sides === 2 &&
-            s.attributes.length === 1 && s.attributes[0] === 'mixable';
+        const isMixable = s => s.sides === 2 && s.attrKey === 'mixable';
         if (!isMixable(shape)) return;
-        const partners = Array.from(this.runtimeShapes.values())
-            .filter(s => s !== shape && isMixable(s) &&
-                mixedColor(shape.color, s.color) && this.isTouching(shape, s))
-            .sort((a, b) =>
-                Math.hypot(a.x - shape.x, a.y - shape.y) -
-                Math.hypot(b.x - shape.x, b.y - shape.y));
-        if (!partners.length) return;
-        const partner = partners[0];
+        let partner = null;
+        let partnerDist = Infinity;
+        for (const s of this.runtimeShapes.values()) {
+            if (s === shape || !isMixable(s)) continue;
+            if (!mixedColor(shape.color, s.color)) continue;
+            const dx = s.x - shape.x;
+            const dy = s.y - shape.y;
+            const dist = dx * dx + dy * dy;
+            if (dist < SHAPE_SIZE * SHAPE_SIZE && dist < partnerDist) {
+                partner = s;
+                partnerDist = dist;
+            }
+        }
+        if (!partner) return;
         const resultColor = mixedColor(shape.color, partner.color);
         const centerX = (shape.x + partner.x) / 2;
         const centerY = (shape.y + partner.y) / 2;
@@ -3458,6 +3626,7 @@ class Game {
     applyImportedState(imported) {
         this.runtimeShapes.forEach(shape => shape.destroy());
         this.runtimeShapes.clear();
+        this.flyingShapes.clear();
         this.draggedShape = null;
         this.dragPointerId = null;
         this.pendingExtraction = null;
@@ -3500,6 +3669,7 @@ class Game {
         // Destroy all runtime shapes
         this.runtimeShapes.forEach(shape => shape.destroy());
         this.runtimeShapes.clear();
+        this.flyingShapes.clear();
         this.bots.forEach(bot => bot.el.remove());
         this.bots.clear();
         if (this.hungryEl) { this.hungryEl.remove(); this.hungryEl = null; }

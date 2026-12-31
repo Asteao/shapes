@@ -22,9 +22,9 @@ const seed={version:1,shapes:[{id:'a',x:10,y:10,color:'red',sides:3,attributes:[
 store.set('game_state',JSON.stringify(seed));
 let alerts=[],prompts=[],confirms=[],clipboardText=null,clipboardFail=false,promptAnswer=null,confirmAnswer=true;
 const ctx={
- console, URLSearchParams, Math, JSON, Date, Set, Map, CompressionStream, DecompressionStream, Blob, Response, btoa, atob, Uint8Array,
+ console, queueMicrotask, URLSearchParams, Math, JSON, Date, Set, Map, CompressionStream, DecompressionStream, Blob, Response, btoa, atob, Uint8Array,
  window:{location:{search:''},innerWidth:800,innerHeight:600,addEventListener(){}},
- document:{getElementById:id=>byId[id]??=new El(),createElement:t=>new El(t),addEventListener(){},visibilityState:'visible'},
+ document:{body:new El('body'),getElementById:id=>byId[id]??=new El(),createElement:t=>new El(t),addEventListener(){},visibilityState:'visible'},
  localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
  navigator:{clipboard:{writeText:async t=>{if(clipboardFail)throw new Error('denied');clipboardText=t;}}},
  alert:m=>alerts.push(m),
@@ -65,6 +65,7 @@ const game=ctx.__game;
  assert.strictEqual(game.state,stateRef,'state object identity kept for UI refs');
  assert.strictEqual(game.slots.state,game.state);
  assert.strictEqual(game.runtimeShapes.size,4);
+ await Promise.resolve(); // saves coalesce into one microtask write
  assert.strictEqual(JSON.parse(store.get('game_state')).shapes.length,4,'persisted');
  // invalid inputs leave board untouched
  for(const bad of ['', 'not json', '{"shapes":"x"}', 
@@ -302,17 +303,17 @@ const game=ctx.__game;
  const carried=game.spawnShape(300,300,'red',2,[],false);
  pauseBot.carryingId=carried.id;
  carried.element.style.transition='none'; // as botPickup leaves it
- pauseBot.el.style.transform='rotate(18deg)'; // mid-move travel tilt
+ pauseBot.el.style.setProperty('--bot-rotate','18deg'); // mid-move travel tilt
  game.openRadialMenu(pauseBot);
- assert.strictEqual(pauseBot.el.style.transform,'','menu opens on an upright bot');
- pauseBot.el.style.transform='rotate(18deg)';
+ assert.strictEqual(pauseBot.el.style['--bot-rotate'],'0deg','menu opens on an upright bot');
+ pauseBot.el.style.setProperty('--bot-rotate','18deg');
  const pauseBtn=game.radialMenuEl.children.find(el=>el._classes.has('radial-pause'));
  assert.ok(pauseBtn,'pause button shown for a programmed bot');
  for(const f of pauseBtn.listeners.click) f({stopPropagation(){}});
  assert.strictEqual(pauseBot.data.program,null,'pause clears the program');
  assert.strictEqual(pauseBot.carryingId,null,'pause drops the carried shape');
  assert.strictEqual(carried.element.style.transition,'','dropped shape regains its transition');
- assert.strictEqual(pauseBot.el.style.transform,'','stopped bot sits upright, not frozen mid-tilt');
+ assert.strictEqual(pauseBot.el.style['--bot-rotate'],'0deg','stopped bot sits upright, not frozen mid-tilt');
  assert.ok(game.radialMenuEl,'menu stays open after pausing');
  assert.ok(!game.radialMenuEl.children.some(el=>el._classes.has('radial-pause')),
    'pause button gone once stopped');
@@ -328,17 +329,24 @@ const game=ctx.__game;
  const flyBot=game.addBot(300,300);
  game.setBotProgram(flyBot,{color:'red',sides:2,attributes:['spawner'],destX:600,destY:500});
  const flying=game.spawnShape(100,100,'red',2,['spawner'],false);
- flying.element.classList.add('flying');
+ game.flyingShapes.set(flying,{}); flying.element.classList.add('flying');
  assert.strictEqual(game.botCandidates(flyBot).length,0,'flying shape is not a candidate');
- flying.element.classList.remove('flying');
+ game.flyingShapes.delete(flying); flying.element.classList.remove('flying');
  flying.setPosition(500,100); // settled elsewhere; save still says 100,100
  const cands=game.botCandidates(flyBot);
  assert.strictEqual(cands.length,1,'settled shape is a candidate');
  assert.strictEqual(cands[0].x,500,'candidate uses live position, not saved launch point');
+ // only the nearest candidate is returned, however many match
+ const nearer=game.spawnShape(320,320,'red',2,['spawner'],false);
+ const nearest=game.botCandidates(flyBot);
+ assert.strictEqual(nearest.length,1,'nearest-only candidate list');
+ assert.strictEqual(nearest[0].id,nearer.id,'nearest matching shape wins');
+ game.removeShape(nearer);
  flyBot.targetId=flying.id;
  game.botPickup(flyBot,true);
  assert.strictEqual(flyBot.carryingId,null,'moved target is not teleported to the bot');
  assert.strictEqual(flying.x,500,'moved target stays where it is');
+ flying.setPosition(560,460); // at the destination: left alone
  game.state.hexSlot={color:'red',sides:2,attributes:['spawner']};
  game.forge.btn.getBoundingClientRect=()=>({left:700,top:500,width:50,height:50});
  const forgeCand=game.botCandidates(flyBot).find(c=>c.id==='forge');
@@ -541,8 +549,16 @@ const game=ctx.__game;
  assert.ok(game.state.shapes.length>beforeBurst,'burst spawned shapes');
  assert.strictEqual(game.state.bursts,1,'burst counted in stats');
  assert.strictEqual(game.state.hungry.index,0,'new menu started');
- assert.ok(game.state.hungry.menu.length>=4,'new menu generated');
+ assert.strictEqual(game.state.hungry.menu.length,0,
+   'no menu until after the burst cooldown');
  assert.strictEqual(game.state.hungry.cooldown,8,'burst cooldown 8 ticks');
+ for(let i=0;i<7;i++) game.tick(false);
+ assert.strictEqual(game.state.hungry.menu.length,0,
+   'still no menu mid-cooldown');
+ game.tick(false);
+ assert.strictEqual(game.state.hungry.cooldown,0,'burst cooldown over');
+ assert.ok(game.state.hungry.menu.length>=4,
+   'menu generated after the cooldown');
  // offline completion waits for the player
  game.state.hungry.menu=[{color:'red',sides:2,attributes:[]}];
  game.state.hungry.index=0;
@@ -554,6 +570,12 @@ const game=ctx.__game;
  game.releasePendingBurst();
  assert.ok(game.state.shapes.length>beforeRelease,'pending burst released');
  assert.strictEqual(game.state.hungry.pendingBurst,null,'pending cleared');
+ assert.strictEqual(game.state.hungry.menu.length,0,
+   'released burst still waits out its cooldown for a menu');
+ game.state.hungry.cooldown=1;
+ game.tick(false);
+ assert.ok(game.state.hungry.menu.length>=4,
+   'menu generated when that cooldown expires');
  // bot destination follows the hungry shape
  game.state.hungry.cooldown=0;
  const feeder=game.addBot(600,100);
@@ -607,6 +629,54 @@ const game=ctx.__game;
    const menu=game.generateMenu();
    assert.ok(menu.every(item=>item.color==='red'),'all-red slots, all-red menu');
  }
+ // performance: transform positioning, shared flight loop,
+ // shared flight loop
+ game.reset();
+ const perfShape=game.spawnShape(123,234,'red',2,[],false);
+ assert.strictEqual(perfShape.element.style['--x'],'123px','shape positioned by transform var');
+ perfShape.setPosition(200,300);
+ assert.strictEqual(perfShape.data.x,200,'saved record follows setPosition');
+ const rafQueue=[];
+ ctx.requestAnimationFrame=f=>{rafQueue.push(f);return rafQueue.length;};
+ const flyers=[0,1,2].map(i=>game.spawnShape(100+i*90,100,'blue',3,[],false));
+ flyers.forEach(sh=>game.flyShape(sh,600,200,false));
+ assert.strictEqual(game.flyingShapes.size,3,'three shapes in flight');
+ assert.strictEqual(rafQueue.length,1,'one shared flight loop, not one per shape');
+ rafQueue.shift()();
+ assert.strictEqual(rafQueue.length,1,'flight loop reschedules once per frame');
+ delete ctx.requestAnimationFrame;
+ game.reset();
+ assert.strictEqual(game.flyingShapes.size,0,'reset clears flights');
+ // baked shadow sprites: one canvas render per shape kind, shared
+ // by every shape; filter fallback when canvas is unavailable
+ game.reset();
+ let canvases=0;
+ const realCreate=ctx.document.createElement;
+ ctx.document.createElement=t=>{
+   if(t!=='canvas')return realCreate(t);
+   canvases++;
+   return {width:0,height:0,
+     getContext:()=>{const c={scale(){},beginPath(){},arc(){},moveTo(){},lineTo(){},
+       closePath(){},stroke(){},fill(){},save(){},translate(){},restore(){}};
+       (ctx.__shadowCtxs??=[]).push(c);return c;},
+     toDataURL:()=>'data:image/png;base64,fake'+canvases};
+ };
+ const spriteA=game.spawnShape(100,100,'red',12,[],false);
+ const spriteB=game.spawnShape(220,100,'blue',12,[],false);
+ const spriteSpawner=game.spawnShape(100,240,'red',12,['spawner'],false);
+ assert.strictEqual(canvases,2,'one sprite per kind (plain + spawner)');
+ assert.ok(spriteA.element.style['--shadow-sprite'].includes('data:image/png'),'shadow sprite set');
+ assert.strictEqual(spriteA.element.style['--shadow-sprite'],
+   spriteB.element.style['--shadow-sprite'],'same kind shares the sprite');
+ assert.notStrictEqual(spriteA.element.style['--shadow-sprite'],
+   spriteSpawner.element.style['--shadow-sprite'],'spawner outline sprite differs');
+ // shadow blur/offset are device pixels: scaled by hand, or the
+ // plain shadow lands half a sprite to the left as an artifact
+ assert.strictEqual(ctx.__shadowCtxs[0].shadowOffsetX,256,'shadow offset scaled');
+ assert.strictEqual(ctx.__shadowCtxs[0].shadowBlur,20,'plain shadow blur scaled');
+ assert.strictEqual(ctx.__shadowCtxs[1].shadowBlur,4,'spawner shadow blur scaled');
+ assert.strictEqual(ctx.__shadowCtxs[1].lineWidth,6,'spawner outline 1px thicker');
+ ctx.document.createElement=realCreate;
  game.reset();
 console.log('ALL TESTS PASSED');
 })().catch(e=>{console.error(e);process.exit(1);});
