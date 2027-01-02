@@ -2,9 +2,9 @@
 // game's own functions. Run with: node tests/test-game.js
 const fs=require('fs'), vm=require('vm'), assert=require('assert');
 class El{
- constructor(tag='div'){this.tagName=tag;this.children=[];this.style={setProperty(k,v){this[k]=v;}};this.dataset={};this._classes=new Set(['hidden']);this.listeners={};this.textContent='';this._innerHTML='';}
+ constructor(tag='div'){this.tagName=tag;this.children=[];this.style={setProperty(k,v){this[k]=v;}};this.dataset={};this._classes=new Set(['hidden']);this.listeners={};this.textContent='';this._innerHTML='';this.scrollTop=0;}
  get classList(){const s=this._classes;return{add:(...c)=>c.forEach(x=>s.add(x)),remove:(...c)=>c.forEach(x=>s.delete(x)),toggle:(c,f)=>{f===undefined?(s.has(c)?s.delete(c):s.add(c)):(f?s.add(c):s.delete(c))},contains:c=>s.has(c)};}
- set innerHTML(v){this._innerHTML=v;if(v==='')this.children=[];}
+ set innerHTML(v){this._innerHTML=v;if(v===''){this.children=[];this.scrollTop=0;}}
  get innerHTML(){return this._innerHTML;}
  appendChild(c){c.parent=this;this.children.push(c);return c;}
  addEventListener(t,f){(this.listeners[t]??=[]).push(f);}
@@ -401,6 +401,29 @@ assert.ok(/\.radial-segment\s*\{[^}]*pointer-events:\s*auto/.test(cssNoComments)
  game.botTick(false);
  assert.ok(game.state.trashSlot,'waiting bot trashes when empty');
  assert.strictEqual(trashBotDest.carryingId,null);
+ // live stats: the per-tick rebuild must not reset the panel's
+ // scroll position or eat a tap by replacing the tab under the
+ // player's finger — refresh defers while a finger is on it
+ game.reset();
+ game.counter.overlay.classList.remove('hidden');
+ game.counter.renderStats();
+ game.counter.overlay.scrollTop=120;
+ game.counter.renderStats();
+ assert.strictEqual(game.counter.overlay.scrollTop,120,
+   'live re-render keeps scroll position');
+ const tabBefore=game.counter.overlay.children[0];
+ for(const f of game.counter.overlay.listeners.pointerdown||[])
+   f({pointerId:21});
+ game.counter.scheduleStatsRefresh();
+ await sleep(50);
+ assert.strictEqual(game.counter.overlay.children[0],tabBefore,
+   'refresh deferred while finger on panel');
+ for(const f of game.counter.overlay.listeners.pointerup||[])
+   f({pointerId:21});
+ await sleep(50);
+ assert.notStrictEqual(game.counter.overlay.children[0],tabBefore,
+   'deferred refresh runs after finger lifts');
+ game.counter.overlay.classList.add('hidden');
  game.reset();
  // --- forge wheel ---
  const wheelEvent=(x,y,ts)=>({clientX:x,clientY:y,pointerId:7,timeStamp:ts,stopPropagation(){}});

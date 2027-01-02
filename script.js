@@ -727,6 +727,30 @@ class ShapeCounter {
             e.stopPropagation();
             this.toggleStats();
         });
+
+        // A live refresh rebuilds the panel, so it must not land
+        // while a finger is on it: replacing the tab (or bank
+        // shape) under the finger eats the tap. Defer until the
+        // finger lifts; the click fires first, then the refresh.
+        this.statsPointerId = null;
+        this.statsRefreshPending = false;
+        if (this.overlay) {
+            this.overlay.addEventListener('pointerdown', (e) => {
+                if (this.statsPointerId === null) {
+                    this.statsPointerId = e.pointerId;
+                }
+            });
+            const lift = (e) => {
+                if (e.pointerId !== this.statsPointerId) return;
+                this.statsPointerId = null;
+                if (this.statsRefreshPending) {
+                    this.statsRefreshPending = false;
+                    this.scheduleStatsRefresh();
+                }
+            };
+            this.overlay.addEventListener('pointerup', lift);
+            this.overlay.addEventListener('pointercancel', lift);
+        }
     }
 
     // Live stats: while the overlay is open, board changes
@@ -739,9 +763,12 @@ class ShapeCounter {
         this.statsRefreshQueued = true;
         const run = () => {
             this.statsRefreshQueued = false;
-            if (!this.overlay.classList.contains('hidden')) {
-                this.renderStats();
+            if (this.overlay.classList.contains('hidden')) return;
+            if (this.statsPointerId !== null) {
+                this.statsRefreshPending = true;
+                return;
             }
+            this.renderStats();
         };
         if (typeof requestAnimationFrame === 'function') {
             requestAnimationFrame(run);
@@ -924,6 +951,10 @@ class ShapeCounter {
         if (!this.attrPages().includes(this.statsAttr)) {
             this.statsAttr = '';
         }
+        // Clearing the panel clamps its scroll position to the
+        // top; a live refresh every tick would yank a scrolled
+        // panel back up while it is being read.
+        const scrollTop = this.overlay.scrollTop;
         this.overlay.innerHTML = '';
         // Explicit columns so the tab header's 1 / -1 span covers
         // the whole panel width (implicit columns would leave it
@@ -974,6 +1005,7 @@ class ShapeCounter {
         });
 
         this.renderBank(statsRow + 1);
+        this.overlay.scrollTop = scrollTop;
     }
 }
 
