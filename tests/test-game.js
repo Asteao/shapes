@@ -30,13 +30,26 @@ const ctx={
  alert:m=>alerts.push(m),
  prompt:(m,d)=>{prompts.push([m,d]);return promptAnswer;},
  confirm:m=>{confirms.push(m);return confirmAnswer;},
- setInterval:()=>1,clearInterval:()=>{},setTimeout:(f,ms)=>setTimeout(f,ms),
+ setInterval:()=>1,clearInterval:()=>{},setTimeout:(f,ms)=>setTimeout(f,ms),clearTimeout:(id)=>clearTimeout(id),
 };
 ctx.globalThis=ctx;
 vm.createContext(ctx);
 const code=fs.readFileSync(__dirname + '/../script.js','utf8')+';globalThis.__game=game;globalThis.__polygonClipPath=polygonClipPath;';
 vm.runInContext(code,ctx);
 const game=ctx.__game;
+// #game-container must not create a stacking context (no z-index),
+// or board elements can never render above the UI layers — the
+// forged bot in the wheel and the hungry shape vanished under it.
+const css=fs.readFileSync(__dirname + '/../style.css','utf8');
+const cssNoComments=css.replace(/\/\*[\s\S]*?\*\//g,'');
+assert.ok(!/#game-container\s*\{[^}]*z-index\s*:/.test(cssNoComments),
+  'game container has no z-index stacking context');
+// Radial menu bounds are the circle, not its square layer box:
+// the segments layer passes taps through, the paths take them.
+assert.ok(/\.radial-segments\s*\{[^}]*pointer-events:\s*none/.test(cssNoComments),
+  'radial segments layer passes corner taps through');
+assert.ok(/\.radial-segment\s*\{[^}]*pointer-events:\s*auto/.test(cssNoComments),
+  'radial segment paths take pointer events');
 (async()=>{
  assert.strictEqual(game.state.shapes.length,1);
  // export round-trip through prepareImport
@@ -108,11 +121,11 @@ const game=ctx.__game;
  game.forge.render();
  assert.ok(byId['spawner-overlay'].children[1].children[0]._innerHTML.includes('#FF4757'),'slot shows red edge');
  assert.ok(byId['hexagon-btn']._innerHTML.includes('#FF4757'),'corner button shows red edge');
- // repeat colour: converts to spawner circle instead of wasting it
+ // repeat colour: comes back out as a spawner hexagon
  game.state.hexSlot={color:'red',sides:6,attributes:['spawner']};
  game.forge.render(); game.forge.animateConversion();
  await sleep(550);
- assert.strictEqual(game.state.hexSlot.sides,2,'repeat red converts to circle');
+ assert.strictEqual(game.state.hexSlot.sides,6,'repeat red stays a hexagon');
  assert.strictEqual(JSON.stringify(game.state.forgeEdges),JSON.stringify(['red']));
  // plain hex still converts, edges untouched
  game.state.hexSlot={color:'blue',sides:6,attributes:[]};
@@ -163,9 +176,9 @@ const game=ctx.__game;
  assert.strictEqual(game.state.shapes.length,2,'mixable triangles do not colour-mix');
  game.reset();
  let first=null;
- for(let i=0;i<11;i++){const s=put('yellow',11,[]); if(!first)first=s;}
+ for(let i=0;i<9;i++){const s=put('yellow',9,[]); if(!first)first=s;}
  drop(first);
- assert.strictEqual(board(),'yellow:2:mixable','11-sided merge wraps to mixable circle');
+ assert.strictEqual(board(),'yellow:2:mixable','9-sided merge wraps to mixable circle');
  // green is just a colour now: no migration
  const g=await game.prepareImport(JSON.stringify({shapes:[{id:'g',x:1,y:1,color:'green',sides:2,attributes:[]}]}));
  assert.strictEqual(g.shapes[0].color,'green','green stays green');
@@ -203,6 +216,191 @@ const game=ctx.__game;
  assert.strictEqual(game.state.stats['red|6|spawner'],1,
    'cumulative spawner key');
  game.counter.statsView='now'; game.counter.statsAttr='';
+ // trash: first press opens for rescue, second press deletes
+ game.reset();
+ game.state.trashSlot={color:'red',sides:6,attributes:['spawner']};
+ game.trashUI.render();
+ game.trashUI.overlay.classList.add('hidden');
+ game.trashUI.onButtonPress();
+ assert.ok(!game.trashUI.overlay.classList.contains('hidden'),
+   'first trash press opens the panel');
+ assert.ok(game.state.trashSlot,'shape survives the opening press');
+ game.trashUI.onButtonPress();
+ await new Promise(r=>setTimeout(r,500));
+ assert.strictEqual(game.state.trashSlot,null,
+   'second trash press deletes');
+ // bots in the trash behave like regular shapes: sit, pulse,
+ // rescue with program intact, delete only on the second press
+ game.reset();
+ const trashBot=game.addBot(300,300);
+ trashBot.data.program={color:'red',sides:6,attributes:[],
+   destX:400,destY:400,destType:'forge'};
+ game.botPress={bot:trashBot,pointerId:7,moved:true,
+   startX:340,startY:340,offsetX:40,offsetY:40};
+ game.draggedBot=trashBot;
+ game.onPointerUp({clientX:50,clientY:50,pointerId:7});
+ assert.strictEqual(game.state.bots.length,0,'bot leaves the board');
+ assert.ok(game.state.trashBot,'bot sits in the trash, not deleted');
+ assert.strictEqual(game.state.trashBot.program.destType,'forge',
+   'program kept in the trash');
+ game.trashUI.overlay.classList.add('hidden');
+ game.trashUI.onButtonPress();
+ assert.ok(!game.trashUI.overlay.classList.contains('hidden'),
+   'first press opens for bot rescue');
+ assert.ok(game.state.trashBot,'bot survives the opening press');
+ // rescue: drag it back out
+ game.onTrashShapeDown({clientX:50,clientY:50,pointerId:8,
+   stopPropagation(){}});
+ game.onPointerMove({clientX:400,clientY:300,pointerId:8});
+ assert.strictEqual(game.state.trashBot,null,'rescue empties the trash');
+ assert.strictEqual(game.state.bots.length,1,'bot back on the board');
+ assert.strictEqual(game.state.bots[0].program.destType,'forge',
+   'rescued bot keeps its program');
+ game.onPointerUp({clientX:400,clientY:300,pointerId:8});
+ game.closeRadialMenu();
+ // delete path: second press with panel open
+ game.state.trashBot={program:null};
+ game.trashUI.render();
+ game.trashUI.overlay.classList.remove('hidden');
+ game.trashUI.onButtonPress();
+ await new Promise(r=>setTimeout(r,500));
+ assert.strictEqual(game.state.trashBot,null,
+   'second press deletes the trash bot');
+ // a shape dropped on a trash holding a bot is refused, like a bot
+ // dropped on a trash holding a shape: one occupant at a time, so
+ // nothing hides behind the bot preview
+ game.state.trashBot={program:null};
+ game.trashUI.render();
+ const refusedShape=game.spawnShape(300,300,'blue',3,[],false);
+ game.draggedShape=refusedShape; game.dragPointerId=9;
+ game.dragOffset={x:40,y:40}; game.dragStart={x:300,y:300};
+ game.dragSource=null;
+ // stub geometry overlaps every panel; isolate the trash drop
+ const realSlotsCheck=game.slots.checkDrop;
+ game.slots.checkDrop=()=>-1;
+ game.onPointerUp({clientX:50,clientY:50,pointerId:9});
+ game.slots.checkDrop=realSlotsCheck;
+ assert.strictEqual(game.state.trashSlot,null,
+   'shape cannot enter a trash holding a bot');
+ assert.ok(game.runtimeShapes.has(refusedShape.id),
+   'refused shape stays on the board');
+ // a save that already holds both (made before the refusal) deletes
+ // what the panel shows — the bot — not the hidden shape
+ game.state.trashSlot={color:'red',sides:6,attributes:[]};
+ game.trashUI.render();
+ game.trashUI.overlay.classList.remove('hidden');
+ game.trashUI.onButtonPress();
+ await new Promise(r=>setTimeout(r,500));
+ assert.strictEqual(game.state.trashBot,null,
+   'delete press removes the shown bot');
+ assert.ok(game.state.trashSlot,'hidden shape survives to be shown next');
+ // a hungry feeder with nothing to fetch waits close beside the
+ // hungry shape (centres 90px apart), following its wander
+ game.reset();
+ game.addHungry(300,300);
+ const followBot=game.addBot(100,100);
+ followBot.data.program={color:'red',sides:9,attributes:[],
+   destX:340,destY:340,destType:'hungry'};
+ game.planBot(followBot,true);
+ assert.strictEqual(followBot.data.x,390,
+   'feeder waits 90px centre-to-centre from the hungry shape');
+ assert.strictEqual(followBot.data.y,300);
+ // pressing a carrying bot drops its shape right away
+ game.reset();
+ const pressBot=game.addBot(300,300);
+ const pressCarried=game.spawnShape(300,300,'red',2,[],false);
+ pressBot.carryingId=pressCarried.id;
+ pressBot.phase='carry';
+ pressCarried.element.classList.add('carried-shape');
+ game.onPointerDown({clientX:340,clientY:340,pointerId:11,
+   target:{closest:(sel)=>sel==='.bot-shape'
+     ? {dataset:{botId:pressBot.data.id}} : null}});
+ assert.strictEqual(pressBot.carryingId,null,
+   'press drops the carried shape immediately');
+ assert.ok(!pressCarried.element.classList.contains('carried-shape'),
+   'dropped shape is clickable again');
+ assert.strictEqual(pressCarried.x,300,'shape drops where the bot stands');
+ game.onPointerUp({clientX:340,clientY:340,pointerId:11});
+ game.closeRadialMenu();
+ // a newly programmed bot pauses one tick before proceeding, so
+ // it never flies to its target on a stale animation clock
+ game.reset();
+ const holdShape=game.spawnShape(500,100,'red',2,[],false);
+ const holdBot=game.addBot(100,100);
+ game.setBotProgram(holdBot,{color:'red',sides:2,attributes:[],
+   destX:600,destY:400});
+ game.planBot(holdBot,false);
+ assert.strictEqual(holdBot.phase,'idle',
+   'programmed bot holds instead of moving instantly');
+ assert.strictEqual(holdBot.data.x,100,'held bot stays put');
+ game.botTick(false);
+ assert.strictEqual(holdBot.phase,'fetch',
+   'held bot proceeds at the next tick');
+ assert.strictEqual(holdBot.fromX,100,'move starts from the bot');
+ // returning to the game holds a mid-move bot, then restarts its
+ // move from where it is with a fresh clock
+ holdBot.data.x=300; holdBot.animStart=Date.now()-99999;
+ game.holdAllBots();
+ game.botTick(false);
+ assert.strictEqual(holdBot.fromX,300,
+   'mid-move hold restarts from current position');
+ assert.ok(Date.now()-holdBot.animStart<1000,
+   'animation clock is fresh after the hold');
+ // spawner as a bot destination: deposit into a free slot, or
+ // sit under the spawner holding the shape until one frees up
+ game.reset();
+ game.state.rngSlots=[{color:'red',sides:2,attributes:['spawner']},
+   null,{color:'yellow',sides:2,attributes:['spawner']}];
+ const slotBot=game.addBot(300,300);
+ game.destinationPick={botId:slotBot.data.id,
+   program:{color:'blue',sides:6,attributes:['spawner']}};
+ assert.ok(game.pickSpawnerDestination(),'spawner pick accepted');
+ assert.strictEqual(slotBot.data.program.destType,'spawner');
+ slotBot.holdTicks=0;
+ const slotShape=game.spawnShape(300,300,'blue',6,['spawner'],false);
+ slotBot.carryingId=slotShape.id;
+ game.botDrop(slotBot,true);
+ assert.strictEqual(game.state.rngSlots[1].color,'blue',
+   'bot deposits into the empty slot');
+ assert.strictEqual(slotBot.carryingId,null);
+ // full spawner: bot waits under it holding the shape
+ const waitShape=game.spawnShape(300,300,'blue',6,['spawner'],false);
+ slotBot.carryingId=waitShape.id;
+ slotBot.data.x=10; slotBot.data.y=110; // under the spawner button
+ game.botDrop(slotBot,false);
+ assert.strictEqual(slotBot.phase,'wait','full spawner: bot waits');
+ assert.strictEqual(slotBot.carryingId,waitShape.id,
+   'waiting bot keeps holding its shape');
+ game.state.rngSlots[0]=null;
+ game.botTick(false); // wait expires, deposits now a slot is free
+ assert.strictEqual(game.state.rngSlots[0].color,'blue',
+   'waiting bot deposits when a slot frees up');
+ assert.strictEqual(slotBot.carryingId,null);
+ // trash as a bot destination: shape goes in the trash (not
+ // deleted), or the bot waits right above it until it is empty
+ game.reset();
+ const trashBotDest=game.addBot(300,300);
+ game.destinationPick={botId:trashBotDest.data.id,
+   program:{color:'red',sides:2,attributes:[]}};
+ assert.ok(game.pickTrashDestination(),'trash pick accepted');
+ assert.strictEqual(trashBotDest.data.program.destType,'trash');
+ trashBotDest.holdTicks=0;
+ const trashShape=game.spawnShape(300,300,'red',2,[],false);
+ trashBotDest.carryingId=trashShape.id;
+ game.botDrop(trashBotDest,true);
+ assert.ok(game.state.trashSlot,'shape sits in the trash');
+ assert.strictEqual(game.state.trashSlot.color,'red');
+ assert.strictEqual(trashBotDest.carryingId,null);
+ // trash full: bot waits above it holding the next shape
+ const trashShape2=game.spawnShape(300,300,'red',2,[],false);
+ trashBotDest.carryingId=trashShape2.id;
+ game.botDrop(trashBotDest,false);
+ assert.strictEqual(trashBotDest.phase,'wait','full trash: bot waits');
+ assert.strictEqual(trashBotDest.carryingId,trashShape2.id);
+ game.state.trashSlot=null; game.trashUI.render();
+ game.botTick(false);
+ assert.ok(game.state.trashSlot,'waiting bot trashes when empty');
+ assert.strictEqual(trashBotDest.carryingId,null);
  game.reset();
  // --- forge wheel ---
  const wheelEvent=(x,y,ts)=>({clientX:x,clientY:y,pointerId:7,timeStamp:ts,stopPropagation(){}});
@@ -237,6 +435,28 @@ const game=ctx.__game;
  assert.strictEqual(game.state.hexSlot,null);
  assert.ok(game.state.forgeEdges.includes('yellow'),'wheel spin fills forge edge');
  assert.strictEqual(game.state.shapes.length,0,'nothing ejected on upgrade');
+ // repeat spawner hex (edge already filled) comes back out as a
+ // spawner hexagon, and stops awaiting conversion once seated
+ game.reset();
+ game.state.forgeEdges=['red'];
+ game.state.hexSlot={color:'red',sides:6,attributes:['spawner']};
+ game.forge.render();
+ spinWheel(game.forge,600);
+ assert.strictEqual(game.state.hexSlot.sides,6,
+   'repeat spawner hex stays a hexagon');
+ assert.ok(game.state.hexSlot.attributes.includes('spawner'));
+ assert.ok(!game.forge.awaitingConversion,
+   'converted repeat hex no longer awaits conversion');
+ game.reset();
+ game.state.forgeEdges=['red'];
+ game.state.hexSlot={color:'red',sides:6,attributes:['spawner','mixable']};
+ game.forge.render();
+ spinWheel(game.forge,30); // fling: ejected unchanged
+ assert.strictEqual(game.state.hexSlot,null,'flung repeat hex ejects');
+ const repeatOut=game.state.shapes.at(-1);
+ assert.strictEqual(repeatOut.sides,6,'ejected repeat shape is a hexagon');
+ assert.deepStrictEqual([...repeatOut.attributes].sort(),
+   ['mixable','spawner'],'attributes preserved');
  game.reset();
  // dragging a board shape moves it (exercises drop highlights,
  // which touch every panel button)
@@ -303,7 +523,12 @@ const game=ctx.__game;
  // radial menu: undiscovered mixable leaves a gap option
  game.openRadialMenu(bot);
  const options=game.radialMenuEl.children.filter(el=>el._classes.has('radial-option'));
- assert.strictEqual(options.length,10+6+3,'three rings of options');
+ assert.strictEqual(options.length,8+6+3,'three rings of options');
+ // outer ring spans the full circle: last side option (9) sits
+ // upper-left at 225deg, not leaving a two-segment gap
+ assert.ok(Math.abs(parseFloat(options[7].style.left)+113.1)<0.2 &&
+   Math.abs(parseFloat(options[7].style.top)+113.1)<0.2,
+   'outer ring options divide the full circle');
  assert.ok(options.some(el=>el._classes.has('undiscovered')),'undiscovered options are gaps');
  game.closeRadialMenu();
  // radial menu stays on screen: corner bot clamps the centre inward
@@ -760,6 +985,31 @@ const game=ctx.__game;
    hungry:{x:10,y:10,angle:0,menu:[],index:0,pendingBurst:null,cooldown:8}}));
  assert.ok(hungryImp.hungry,'empty-menu hungry shape preserved');
  assert.strictEqual(hungryImp.hungry.cooldown,8,'cooldown preserved');
+ // a pre-wrap-at-10 menu craving 10/11-sided shapes: cravings still
+ // to come cap at 9 (merging can no longer produce more), while the
+ // one already eaten keeps its sides for the burst reward
+ const legacyMenu=await game.prepareImport(JSON.stringify({shapes:[],
+   hungry:{x:10,y:10,angle:0,index:1,pendingBurst:null,cooldown:0,
+     menu:[{color:'red',sides:11,attributes:[]},
+           {color:'blue',sides:10,attributes:[]},
+           {color:'yellow',sides:9,attributes:['spawner']}]}}));
+ assert.deepStrictEqual(legacyMenu.hungry.menu.map(m=>m.sides),[11,9,9],
+   'remaining legacy cravings cap at 9 sides');
+ // stats overlay updates live while open
+ game.reset();
+ game.counter.overlay.classList.remove('hidden');
+ game.counter.renderStats();
+ const bankElsBefore=game.counter.bankSlotEls;
+ game.spawnShape(100,100,'red',2,[],false);
+ assert.ok(game.counter.statsRefreshQueued,'live refresh queued');
+ await Promise.resolve();
+ assert.ok(!game.counter.statsRefreshQueued,'live refresh ran');
+ assert.notStrictEqual(game.counter.bankSlotEls,bankElsBefore,
+   'overlay re-rendered after board change');
+ game.counter.overlay.classList.add('hidden');
+ game.spawnShape(200,100,'red',2,[],false);
+ assert.ok(!game.counter.statsRefreshQueued,
+   'no refresh while overlay closed');
  game.reset();
  assert.deepStrictEqual({...game.state.shapeBank},{},'reset clears the bank');
 console.log('ALL TESTS PASSED');

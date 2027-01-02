@@ -25,17 +25,101 @@ the idea and the thinking around it before it evaporates.
     created (all six edges as a formula? mixing mixables of every
     colour?).
 
+- [ ] **Prestige system: the rainbow shape.** (2027-01-01)
+  - A full rainbow forge generates the **prestige shape**: a rainbow
+    hexagon outline, in the same visual family as the bots and the
+    hungry shape. The player can move it around the board like a bot
+    shape; clicking it (or moving it) pops open an overlay listing
+    a few criteria, each checked off when true. Example criteria:
+    - the spawner slots hold exactly the starting shapes;
+    - exactly 64 shapes on the page;
+    - 8 slots for bots (the full fleet, handed over);
+    - 1 slot for the hungry shape;
+    - containers holding 64 circles in total — shapes in a
+      container *do* count toward the overall page limit.
+  - **Container shapes** (2027-01-01): the container could be a new
+    shape like the tri-coloured bots, but in the secondary colours
+    (orange, green, purple) — the secondary-edge counterpart to the
+    primary-colour bot formula. A container opens a radial menu
+    like a bot's, with **8 slots for specific colour/shape
+    combinations**; the player forges containers and fills each
+    one before placing it into the criteria overlay. (64 circles
+    at 8 per container suggests 8 containers to fill.)
+  - The containers are the **mirror of the bot formula** in the
+    forge wheel: primary edges forge bots, secondary edges forge
+    containers. That resolves the worry about the secondary
+    formula only becoming available at the same time as the
+    rainbow forge (see "More forge formulas" below) — instead of
+    being a late reward, it is part of the prestige section of
+    the game. Once the player has unlocked every shape, colour,
+    and mechanic, they use all of it to build a collection they
+    trade for resetting the game. There is no menu item saying
+    "reset" or "prestige" or "recurse" — it is an item in the game
+    that asks the player to trade everything for it.
+  - **Container requirements scale** with the number of rainbow
+    shapes the player has, so each prestige is harder than the
+    last: before any rainbow shape, containers ask for basic
+    circles; as rainbow shapes accumulate, they start asking for
+    triangles and beyond.
+  - **The seeker** (2027-01-01): forging containers could also
+    produce another morphed shape, like the hungry shape, whose
+    sole purpose is to move slowly and directly toward the hungry
+    shape. When it reaches it, both are consumed — that mutual
+    consumption is the reset mechanic for the prestige.
+  - The point of the criteria: getting the player to essentially
+    reset the game back to starting conditions by hand — tidying
+    the whole factory away into the overlay. Once every criterion
+    is met, the player puts the rainbow hex outline into the hex
+    forge wheel and spins it to create a **rainbow circle**. It
+    does not count toward the shape limit and can only merge with
+    other rainbow circles.
+  - After the first prestige the setup is almost identical to a
+    fresh game, with one change: the extra rainbow circle. The
+    player goes through the whole game again to earn another
+    rainbow circle and merge the pair into a rainbow triangle, and
+    can grind as long as they like, growing the rainbow shape
+    forever. This is the endgame loop past the rainbow forge —
+    possibly instead of, or alongside, the white-shape idea above.
+  - The criteria asking for the bots and containers **forces the
+    player to craft all of them**, which in turn forces creating
+    the hungry shape and its counterpart (the seeker) — so the
+    reset mechanic arises on its own from completing the
+    collection, rather than being a separate step the player
+    chooses to trigger.
+  - Gaps and edge cases to think through later (Martin, 2027-01-01:
+    worry about these later): the exact criteria list and whether
+    they must all hold simultaneously or latch once checked; the
+    container formula (secondary edges consumed? fed hexagons like
+    the bot?), how filling works (drag in/out? bot destination?
+    merging inside? can a filled container be emptied?), and how
+    many containers the criteria want; when forging a container
+    produces the seeker instead (random like the hungry shape? a
+    set count?), what happens if there is no hungry shape for it
+    to seek, and whether the player can intercept, move, or trash
+    it; what exactly resets (forge edges, seen record,
+    stats, shape bank, burst count, bots crafted); whether the
+    rainbow shape can be banked, trashed, fed to the hungry shape,
+    fetched by bots, or slotted; how the prestige hex is generated
+    on later runs and whether it can be lost; how a rainbow hex
+    seats in the forge wheel alongside the bot formula; save
+    schema for rainbow shapes and prestige state.
+
 - [ ] **More forge formulas.** (2026-12-30)
   - The bot formula (three primary edges) is the only one. The
     wheel could support a formula for any combination of colours.
   - The obvious inverse: the three secondary edges (orange, green,
-    purple) as a formula. Upgrade idea: improve the spawner —
+    purple) as a formula. (2027-01-01: the prestige containers
+    above now claim this slot — secondary edges forge containers,
+    mirroring primary edges forging bots. The spawner-upgrade
+    ideas below would need a different home.) Upgrade idea:
+    improve the spawner —
     either tick faster, or add another slot to each column and
     activate a whole column so multiple shapes spawn at once. With
     bots in play, higher spawn volume helps progression further.
   - Timing catch: secondary edges only fill at the very end
-    (secondary spawner hexagons arrive with the level 6 bootstrap,
-    ~205 h cumulative; see PROGRESSION.md), so a secondary formula
+    (secondary spawner hexagons arrive with the level 5 bootstrap,
+    ~21 h cumulative since wrap-at-10; see PROGRESSION.md), so a
+    secondary formula
     is an endgame reward, not a mid-game accelerator. A faster tick
     scales everything (bots move in ticks too) and reads as New
     Game+; an extra slot column only helps where the forge isn't
@@ -222,16 +306,16 @@ the idea and the thinking around it before it evaporates.
   - **Attribute costs (decided 2026-12-30):** embodied cost, no
     arbitrary multipliers. Spawner circle = 120 (what a plain
     hexagon forges into), spawner s-sided = 120 × (s−1)!;
-    mixable circle = 39,916,800, mixable s-sided = that × (s−1)!.
+    mixable circle = 362,880 (wrap at 10 since 2026-12-31), mixable s-sided = that × (s−1)!.
     Attributed cravings enter menus only when the budget can
     afford them.
   - **Downgrade rule (decided 2026-12-30):** each eaten shape
     returns as several copies one level down, colour and
     attributes preserved. Downgrading s → s−1 divides value by
     (s−1), so at ratio 2 a hexagon returns 10 pentagons, an
-    octagon 14 heptagons, a hendecagon 20 decagons; circles
+    octagon 14 heptagons, a nonagon 16 octagons; circles
     return ratio-many circles. Burst size is bounded by menu
-    length: at most ~240 shapes (12 hendecagons), typically far
+    length: at most ~192 shapes (12 nonagons), typically far
     fewer — big enough to blow past the 64 cap, not unmanageable.
   - **Ratio (decided 2026-12-30):** start at **2×**, tuneable.
     Craving rotation, bot reprogramming and burst cleanup are
@@ -274,12 +358,11 @@ the idea and the thinking around it before it evaporates.
     road to 9-sided spawners and mixable shapes, or put new
     decisions/unlocks along it. (The board cap clogging the pipeline
     is not the concern — unclogging by hand is part of the game.)
-    Calculations/simulations 2026-12-30: mixable is actually
-    reachable in ~24 h cumulative via 8-sided slots (not 9-sided),
-    and a first secondary circle ~43 h. Spawner+mixable shapes now
-    spawn mixable shapes (2026-12-30), so the endgame bootstraps
-    from the first mixable hexagon (~205 h cumulative) and rainbow
-    lands ~210 h instead of ~700 h. The hungry shape shipped
+    Update (2026-12-31): mixable wrap moved from 12 to 10 sides.
+    Mixable is now reachable in ~6-7 h cumulative, first secondary
+    circle ~8-9 h, spawner+mixable ~20 h, rainbow ~22 h — the
+    wall this item described is gone; see PROGRESSION.md. The
+    hungry shape shipped
     2026-12-30 as the first answer to the dull stretch: slot-budgeted
     menus, cooldowns and feeder resets add decisions and a 2x burst
     accelerator, but its long-run effect on the times below still
@@ -291,6 +374,13 @@ the idea and the thinking around it before it evaporates.
 Things that look like open questions but aren't — recorded so they don't
 keep getting re-raised.
 
+- **Mixable wraps at 10 sides.** Merging nine nonagons makes a
+  mixable circle; 9 is the largest shape. Moved from 12 on
+  2026-12-31: the grind was too long even with the hungry shape,
+  and 10/11-sided shapes are hard to tell apart at icon size.
+  A mixable circle embodies 362,880 plain circles (110x cheaper
+  than wrap-at-12), which compresses the whole endgame — see
+  PROGRESSION.md.
 - **Shapes always look the same.** Performance work may change how
   shapes render, but the change applies at every board size — never
   a different look past a shape-count threshold. (2026-12-31, after
@@ -301,8 +391,8 @@ keep getting re-raised.
   produces triangles, and so on up the shapes. That's the upgrade path.
 - **A spawner slot produces copies minus the spawner attribute.**
   So a spawner+mixable shape spawns mixable shapes (2026-12-30).
-  The first one is deep (~205 h cumulative via a mixable hexagon)
-  but bootstraps the endgame; see PROGRESSION.md level 6.
+  The first one (~20 h cumulative via a mixable hexagon since
+  wrap-at-10) bootstraps the endgame; see PROGRESSION.md level 5.
 - **A non-spawner shape in a spawner slot being consumed is intended.**
   If a player experiments and stocks a plain shape, watching it get used
   up demonstrates that plain and spawner shapes aren't the same, and

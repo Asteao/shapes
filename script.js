@@ -22,16 +22,19 @@ const HUNGRY_RATIO = 2; // reward value / menu value
 const HUNGRY_MENU_MINUTES = 25; // menu budget in minutes of slot output
 const HUNGRY_EAT_COOLDOWN = 2; // ticks digesting after each shape
 const HUNGRY_BURST_COOLDOWN = 8; // ticks recovering after a burst
+const WRAP_SIDES = 10; // merging to this many sides wraps to mixable
+const MAX_SIDES = WRAP_SIDES - 1; // largest shape that exists
 
 // A shape's cost in plain-circle equivalents: a plain shape with
 // s sides embodies (s-1)! circles; spawner multiplies by 120 (a
 // spawner circle is what a plain hexagon forges into) and mixable
-// by the 39,916,800 circles a mixable circle embodies.
+// by the 362,880 circles a mixable circle embodies (9! — merging
+// nine nonagons wraps).
 function shapeCost(data) {
     let cost = 1;
     for (let i = 2; i < data.sides; i++) cost *= i;
     if (hasAttr(data, 'spawner')) cost *= 120;
-    if (hasAttr(data, 'mixable')) cost *= 39916800;
+    if (hasAttr(data, 'mixable')) cost *= 362880;
     return cost;
 }
 
@@ -126,6 +129,7 @@ class GameState {
         this.rngSlots = this.getDefaultSlots();
         this.hexSlot = null;
         this.trashSlot = null;
+        this.trashBot = null; // {program} — a bot in the trash, rescuable
         this.forgeEdges = []; // colours whose forge edge is filled in
         this.formulaFed = []; // plain hexagons fed into the formula slot
         this.shapeBank = {}; // colour -> one stored shape, safe from bots
@@ -174,6 +178,7 @@ class GameState {
         this.rngSlots = this.getDefaultSlots();
         this.hexSlot = null;
         this.trashSlot = null;
+        this.trashBot = null;
         this.forgeEdges = [];
         this.formulaFed = [];
         this.shapeBank = {};
@@ -193,6 +198,7 @@ class GameState {
             rngSlots: this.rngSlots,
             hexSlot: this.hexSlot,
             trashSlot: this.trashSlot,
+            trashBot: this.trashBot,
             forgeEdges: this.forgeEdges,
             formulaFed: this.formulaFed,
             shapeBank: this.shapeBank,
@@ -213,6 +219,8 @@ class GameState {
         state.rngSlots = data.rngSlots ?? state.getDefaultSlots();
         state.hexSlot = data.hexSlot ?? null;
         state.trashSlot = data.trashSlot ?? null;
+        state.trashBot = (data.trashBot && typeof data.trashBot === 'object')
+            ? { program: data.trashBot.program ?? null } : null;
         state.forgeEdges = Array.isArray(data.forgeEdges)
             ? [...new Set(data.forgeEdges.filter(c => COLOR_WHEEL.includes(c)))]
             : [];
@@ -245,6 +253,24 @@ class GameState {
             Number.isFinite(data.hungry.x) && Number.isFinite(data.hungry.y) &&
             Array.isArray(data.hungry.menu))
             ? data.hungry : null;
+        if (state.hungry) {
+            // A menu generated before the wrap moved to 10 can crave
+            // a 10/11-sided shape, which merging can no longer
+            // produce — the hungry shape would wait forever for a
+            // shape the player cannot make. Cap the cravings still
+            // to come at the largest shape that exists; ones
+            // already eaten keep their sides, so the burst reward
+            // still pays for what was actually fed.
+            const eaten = Number.isInteger(state.hungry.index)
+                ? state.hungry.index : 0;
+            state.hungry = {
+                ...state.hungry,
+                menu: state.hungry.menu.map((item, i) =>
+                    i >= eaten && item && item.sides > MAX_SIDES
+                        ? { ...item, sides: MAX_SIDES }
+                        : item)
+            };
+        }
         if (data.seen && typeof data.seen === 'object') {
             const seen = data.seen;
             state.seen = {
@@ -407,7 +433,9 @@ function parseImportedState(text) {
             const shape = validateShapeData(d.program, false);
             if (!shape || !Number.isFinite(d.program.destX) || !Number.isFinite(d.program.destY)) return null;
             program = { ...shape, destX: d.program.destX, destY: d.program.destY };
-            if (d.program.destType === 'forge' || d.program.destType === 'hungry') {
+            if (d.program.destType === 'forge' || d.program.destType === 'hungry' ||
+                d.program.destType === 'spawner' ||
+                d.program.destType === 'trash') {
                 program.destType = d.program.destType;
             }
         }
@@ -417,6 +445,30 @@ function parseImportedState(text) {
         };
     });
     if (bots.some(d => !d)) throw new Error('That save has a bot this version does not understand.');
+    let trashBot = null;
+    if (data.trashBot != null) {
+        if (typeof data.trashBot !== 'object' || Array.isArray(data.trashBot) ||
+            bots.length >= BOT_LIMIT) {
+            throw new Error('That save has a damaged trash bot.');
+        }
+        let program = null;
+        if (data.trashBot.program != null) {
+            const shape = validateShapeData(data.trashBot.program, false);
+            if (!shape || !Number.isFinite(data.trashBot.program.destX) ||
+                !Number.isFinite(data.trashBot.program.destY)) {
+                throw new Error('That save has a damaged trash bot.');
+            }
+            program = { ...shape, destX: data.trashBot.program.destX,
+                destY: data.trashBot.program.destY };
+            if (data.trashBot.program.destType === 'forge' ||
+                data.trashBot.program.destType === 'hungry' ||
+                data.trashBot.program.destType === 'spawner' ||
+                data.trashBot.program.destType === 'trash') {
+                program.destType = data.trashBot.program.destType;
+            }
+        }
+        trashBot = { program };
+    }
     let hungry = null;
     if (data.hungry != null) {
         const h = data.hungry;
@@ -448,6 +500,7 @@ function parseImportedState(text) {
         rngSlots: slots,
         hexSlot,
         trashSlot,
+        trashBot,
         forgeEdges,
         formulaFed,
         shapeBank,
@@ -516,7 +569,7 @@ function polygonClipPath(sides) {
 // a phone, however idle the CPU looks. The sprite is the same
 // shadow/outline, pre-rendered: plain shapes get the soft
 // drop-shadow, spawner shapes the black outline plus its slight
-// shadow. At most 22 sprites exist (11 side counts x 2 kinds),
+// shadow. At most 16 sprites exist (8 side counts x 2 kinds),
 // shared by every shape on the board.
 const shadowSprites = new Map();
 function shadowSprite(sides, spawner) {
@@ -676,7 +729,29 @@ class ShapeCounter {
         });
     }
 
+    // Live stats: while the overlay is open, board changes
+    // re-render it. Coalesced to one render per frame so a burst
+    // spawning a hundred shapes doesn't rebuild the panel a
+    // hundred times.
+    scheduleStatsRefresh() {
+        if (!this.overlay || this.overlay.classList.contains('hidden') ||
+            this.statsRefreshQueued) return;
+        this.statsRefreshQueued = true;
+        const run = () => {
+            this.statsRefreshQueued = false;
+            if (!this.overlay.classList.contains('hidden')) {
+                this.renderStats();
+            }
+        };
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(run);
+        } else if (typeof queueMicrotask === 'function') {
+            queueMicrotask(run);
+        } else run();
+    }
+
     updateDisplay(count) {
+        this.scheduleStatsRefresh();
         if (this.element) {
             this.element.textContent = count;
             if (count >= MAX_SHAPES) {
@@ -912,7 +987,17 @@ class SpawnerSlots {
         if (this.btn) {
             this.btn.addEventListener('click', (e) => {
                 e.stopPropagation();
+                // While picking a bot destination, tapping the
+                // spawner selects it instead of toggling the panel.
+                if (this.onPickDestination && this.onPickDestination()) return;
                 this.toggle();
+            });
+        }
+        if (this.overlay) {
+            this.overlay.addEventListener('pointerdown', (e) => {
+                if (this.onPickDestination && this.onPickDestination()) {
+                    e.stopPropagation();
+                }
             });
         }
         this.renderButton();
@@ -1110,8 +1195,23 @@ class ForgeUI {
     // A hexagon sitting in the forge hasn't converted yet. The corner
     // button pulses to say so, and pressing it is the second step that
     // actually converts it. Otherwise the button just toggles the panel.
+    // A spawner hexagon whose colour edge is already filled comes
+    // back out as a spawner hexagon: the wheel outputs the same
+    // shape that went in.
+    get repeatSpawnerHex() {
+        const slot = this.state.hexSlot;
+        return !!slot && slot.sides === 6 && hasAttr(slot, 'spawner') &&
+            this.state.forgeEdges.includes(slot.color);
+    }
+
     get awaitingConversion() {
-        return !this.converting && this.state.hexSlot && this.state.hexSlot.sides === 6;
+        if (this.converting || !this.state.hexSlot ||
+            this.state.hexSlot.sides !== 6) return false;
+        // A repeat spawner hexagon that has already been through
+        // the wheel stays a hexagon, so it is done converting —
+        // otherwise the button would pulse and spin forever.
+        return !(this.repeatSpawnerHex &&
+            this.spinSlot === this.state.hexSlot);
     }
 
     // The bot formula: with all three primary edges filled, each
@@ -1121,7 +1221,7 @@ class ForgeUI {
     // Feed each slot a plain hexagon of its colour, then spin to
     // forge a bot (edges consumed). At the bot cap no slots appear.
     get formulaActive() {
-        return this.state.bots.length < BOT_LIMIT &&
+        return this.state.bots.length + (this.state.trashBot ? 1 : 0) < BOT_LIMIT &&
             BOT_FORMULA_COLORS.every(c => this.state.forgeEdges.includes(c));
     }
 
@@ -1381,7 +1481,9 @@ class ForgeUI {
         }
         if (this.shapeDiv && this.state.hexSlot) {
             if (this.awaitingConversion && this.shapeInner) {
-                const progress = Math.min(1, Math.abs(this.spinAccum) / 360);
+                // No morph when the output is the same hexagon.
+                const progress = this.repeatSpawnerHex ? 0
+                    : Math.min(1, Math.abs(this.spinAccum) / 360);
                 this.shapeInner.style.clipPath = this.morphClip(progress);
                 this.shapeInner.style.borderRadius = `${progress * 50}%`;
                 const slot = this.state.hexSlot;
@@ -1551,7 +1653,9 @@ class ForgeUI {
             if (this.onCountChange) this.onCountChange();
             return;
         }
-        slot.sides = 2;
+        // Plain (and mixable) hexagons convert down to a spawner
+        // circle; a repeat spawner hexagon stays a hexagon.
+        if (!this.repeatSpawnerHex) slot.sides = 2;
         if (!slot.attributes) slot.attributes = [];
         if (!hasAttr(slot, 'spawner')) slot.attributes.push('spawner');
         saveState(this.state);
@@ -1606,10 +1710,11 @@ class ForgeUI {
     }
 
     // A bot delivered a hexagon: spin the wheel a full turn on its
-    // own and fling the converted circle out in a random direction
-    // at a random speed. (A spawner hexagon still absorbs into its
-    // edge instead, as with a manual spin.) Offline ticks resolve
-    // instantly so the simulation stays in step.
+    // own and fling the converted shape out in a random direction
+    // at a random speed. (A spawner hexagon whose edge is unfilled
+    // absorbs into it instead, as with a manual spin; a repeat
+    // spawner hexagon launches back out as a hexagon.) Offline
+    // ticks resolve instantly so the simulation stays in step.
     autoSpinLaunch(instant = false) {
         if (!this.awaitingConversion || this.converting) return false;
         const sign = Math.random() < 0.5 ? -1 : 1;
@@ -1648,17 +1753,28 @@ class TrashUI {
         if (this.btn && this.overlay) {
             this.btn.addEventListener('click', (e) => {
                 e.stopPropagation();
+                // While picking a bot destination, tapping the
+                // trash selects it instead of pressing it.
+                if (this.onPickDestination && this.onPickDestination()) return;
                 this.onButtonPress();
+            });
+            this.overlay.addEventListener('pointerdown', (e) => {
+                if (this.onPickDestination && this.onPickDestination()) {
+                    e.stopPropagation();
+                }
             });
         }
         this.render();
     }
 
-    // Same two-step pattern as the forge: a shape sitting in the trash
-    // hasn't been deleted yet. The trash icon pulses, and pressing it
-    // deletes the shape. Otherwise the button toggles the panel.
+    // A shape sitting in the trash hasn't been deleted yet. The
+    // trash icon pulses; pressing it opens the panel so the shape
+    // can be dragged back out (an accidental drop on the closed
+    // icon is rescuable), and pressing it again with the panel
+    // open deletes the shape. Otherwise the button toggles.
     get awaitingDeletion() {
-        return !this.deleting && this.state.trashSlot !== null;
+        return !this.deleting &&
+            (this.state.trashSlot !== null || this.state.trashBot !== null);
     }
 
     updatePulse() {
@@ -1666,10 +1782,12 @@ class TrashUI {
     }
 
     onButtonPress() {
-        if (this.awaitingDeletion) {
-            // Open the panel so the deletion is visible, leave it open.
+        if (this.awaitingDeletion &&
+            this.overlay.classList.contains('hidden')) {
+            // First press just opens: rescue before destruction.
             this.render();
             this.overlay.classList.remove('hidden');
+        } else if (this.awaitingDeletion) {
             this.animateDeletion();
         } else {
             this.toggle();
@@ -1696,10 +1814,26 @@ class TrashUI {
         if (!this.overlay) return;
         this.overlay.innerHTML = '';
 
-        if (!this.state.trashSlot) {
+        if (!this.state.trashSlot && !this.state.trashBot) {
             const slot = document.createElement('div');
             slot.classList.add('trash-shadow-slot');
             this.overlay.appendChild(slot);
+        } else if (this.state.trashBot) {
+            // A bot in the trash, same as a shape: drag it back out
+            // to rescue it (program intact), or press again to delete.
+            const botDiv = document.createElement('div');
+            botDiv.classList.add('preview-shape');
+            botDiv.classList.add('trash-bot-preview');
+            botDiv.innerHTML = botOutlineSVG();
+            if (this.state.trashBot.program) {
+                botDiv.appendChild(createShapeElement(
+                    this.state.trashBot.program, 'bot-target-icon'));
+            }
+            botDiv.addEventListener('pointerdown', (e) => {
+                e.stopPropagation();
+                if (this.onShapeDown) this.onShapeDown(e);
+            });
+            this.overlay.appendChild(botDiv);
         } else {
             const shapeDiv = createShapeElement(this.state.trashSlot, 'preview-shape');
             shapeDiv.addEventListener('pointerdown', (e) => {
@@ -1712,7 +1846,9 @@ class TrashUI {
 
     animateDeletion() {
         const shapeDiv = this.overlay.querySelector('.preview-shape');
-        const slot = this.state.trashSlot;
+        // Delete what the panel shows: the bot renders first, so a
+        // save holding both loses the bot, not the hidden shape.
+        const slot = this.state.trashBot || this.state.trashSlot;
         if (!slot || this.deleting) return;
         this.deleting = true;
         this.updatePulse();
@@ -1722,10 +1858,9 @@ class TrashUI {
             this.deleting = false;
             // Only delete if the same shape is still in the trash;
             // it may have been dragged back out mid-animation.
-            if (this.state.trashSlot === slot) {
-                this.state.trashSlot = null;
-                saveState(this.state);
-            }
+            if (this.state.trashSlot === slot) this.state.trashSlot = null;
+            if (this.state.trashBot === slot) this.state.trashBot = null;
+            saveState(this.state);
             this.render();
         }, 400);
     }
@@ -1853,8 +1988,10 @@ class Game {
         this.forge.onFormulaShapeDown = (color, e) => this.onFormulaShapeDown(color, e);
         this.counter.onBankShapeDown = (color, e) => this.onBankShapeDown(color, e);
         this.forge.onPickDestination = () => this.pickForgeDestination();
+        this.slots.onPickDestination = () => this.pickSpawnerDestination();
         this.forge.onRender = () => this.syncForgeBot();
         this.trashUI = new TrashUI(this.state, (e) => this.onTrashShapeDown(e));
+        this.trashUI.onPickDestination = () => this.pickTrashDestination();
 
 
         // Rehydrate Shapes
@@ -1890,6 +2027,7 @@ class Game {
         });
 
         this.processOfflineSpawns();
+        this.holdAllBots();
         this.releasePendingBurst();
     }
 
@@ -1937,7 +2075,9 @@ class Game {
             // already reset off-screen programs to idle, as designed.
             const program = bot.data.program;
             if (program && program.destType !== 'forge' &&
-                program.destType !== 'hungry') {
+                program.destType !== 'hungry' &&
+                program.destType !== 'spawner' &&
+                program.destType !== 'trash') {
                 const dx = clamp(program.destX - SHAPE_HALF, maxX) + SHAPE_HALF;
                 const dy = clamp(program.destY - SHAPE_HALF, maxY) + SHAPE_HALF;
                 if (dx !== program.destX || dy !== program.destY) {
@@ -2007,6 +2147,7 @@ class Game {
         this.spawnRoll();
         this.botTick(instant);
         this.hungryTick(instant);
+        this.counter.scheduleStatsRefresh();
     }
 
     spawnRoll() {
@@ -2067,6 +2208,8 @@ class Game {
             // bot itself stays, idle.
             if (data.program && data.program.destType !== 'forge' &&
                 data.program.destType !== 'hungry' &&
+                data.program.destType !== 'spawner' &&
+                data.program.destType !== 'trash' &&
                 (data.program.destX < 0 || data.program.destX > window.innerWidth ||
                  data.program.destY < 0 || data.program.destY > window.innerHeight)) {
                 data.program = null;
@@ -2075,18 +2218,19 @@ class Game {
             CONTAINER.appendChild(el);
             this.bots.set(data.id, {
                 data, el, phase: 'idle', ticksLeft: 0,
-                targetId: null, carryingId: null, interrupted: false,
+                targetId: null, carryingId: null, interrupted: false, holdTicks: 0,
                 fromX: data.x, fromY: data.y, toX: data.x, toY: data.y,
                 animStart: 0, animDuration: 0
             });
         });
     }
 
-    addBot(x, y) {
-        if (this.state.bots.length >= BOT_LIMIT) return null;
+    addBot(x, y, program = null) {
+        if (this.state.bots.length + (this.state.trashBot ? 1 : 0) >=
+            BOT_LIMIT) return null;
         const data = {
             id: Math.random().toString(36).substr(2, 9),
-            x, y, program: null
+            x, y, program
         };
         this.state.bots.push(data);
         const el = createBotElement(data);
@@ -2094,7 +2238,7 @@ class Game {
         CONTAINER.appendChild(el);
         const bot = {
             data, el, phase: 'idle', ticksLeft: 0,
-            targetId: null, carryingId: null, interrupted: false,
+            targetId: null, carryingId: null, interrupted: false, holdTicks: 0,
             fromX: x, fromY: y, toX: x, toY: y, animStart: 0, animDuration: 0
         };
         this.bots.set(data.id, bot);
@@ -2199,7 +2343,7 @@ class Game {
             .filter(attrs => attrs.every(a => seen.attributes.includes(a)));
         const pool = [];
         colors.forEach(color => {
-            seen.sides.filter(n => n >= 2 && n <= 11).forEach(sides => {
+            seen.sides.filter(n => n >= 2 && n <= MAX_SIDES).forEach(sides => {
                 attrOptions.forEach(attributes => {
                     const data = { color, sides, attributes: [...attributes] };
                     const cost = shapeCost(data);
@@ -2450,26 +2594,49 @@ class Game {
         }
         bot.data.program = program;
         bot.phase = 'idle';
+        if (program) this.holdBot(bot);
         bot.targetId = null;
         bot.el.innerHTML = botOutlineSVG();
         if (program) bot.el.appendChild(createShapeElement(program, 'bot-target-icon'));
         saveState(this.state);
     }
 
-    // Stop a bot: clear its program and drop anything it is carrying
-    // where it stands, merging like any other drop.
-    clearBotProgram(bot) {
-        if (bot.carryingId) {
-            const shape = this.runtimeShapes.get(bot.carryingId);
-            bot.carryingId = null;
-            if (shape) {
-                shape.setPosition(bot.data.x, bot.data.y);
-                shape.element.style.zIndex = '';
-                shape.element.classList.remove('carried-shape');
-                shape.element.style.transition = '';
+    // Pause a bot's action for one tick, proceeding at the next.
+    // Used after the bot is moved or programmed, and on page load:
+    // without it, a stale animation clock makes the
+    // bot jump or fly to its destination instantly. Delaying the
+    // engine by one tick in those moments is the cheaper fix.
+    holdBot(bot) {
+        bot.holdTicks = 1;
+        bot.el.style.setProperty('--bot-rotate', '0deg');
+    }
+
+    holdAllBots() {
+        this.bots.forEach(bot => this.holdBot(bot));
+    }
+
+    // Drop whatever a bot is carrying, right where it stands,
+    // feeding/merging like any other drop.
+    dropCarriedShape(bot) {
+        if (!bot.carryingId) return;
+        const shape = this.runtimeShapes.get(bot.carryingId);
+        bot.carryingId = null;
+        if (shape) {
+            shape.setPosition(bot.data.x, bot.data.y);
+            shape.element.style.zIndex = '';
+            shape.element.classList.remove('carried-shape');
+            shape.element.style.transition = '';
+            if (!this.tryFeedHungry(shape, false)) {
                 this.checkMerge(shape);
             }
         }
+        saveState(this.state);
+    }
+
+    // Stop a bot: clear its program and drop anything it is carrying
+    // where it stands, merging like any other drop.
+    clearBotProgram(bot) {
+        this.dropCarriedShape(bot);
         bot.interrupted = false;
         // A bot stopped mid-move keeps its travel tilt otherwise:
         // nothing clears it until its next arrival, which a stopped
@@ -2496,6 +2663,28 @@ class Game {
             const centre = this.forge.wheelCentre();
             return { x: centre.x, y: centre.y };
         }
+        if (program.destType === 'spawner' && this.slots.btn) {
+            // The bot sits under the spawner (below the panel when
+            // it is open) and waits there for a free slot.
+            const btn = this.slots.btn.getBoundingClientRect();
+            const panelOpen = this.slots.overlay &&
+                !this.slots.overlay.classList.contains('hidden');
+            const under = panelOpen
+                ? this.slots.overlay.getBoundingClientRect().bottom
+                : btn.bottom;
+            return { x: btn.left + btn.width / 2, y: under + 50 };
+        }
+        if (program.destType === 'trash' && this.trashUI.btn) {
+            // The bot waits right above the trash (above the panel
+            // when it is open) until the trash is empty.
+            const btn = this.trashUI.btn.getBoundingClientRect();
+            const panelOpen = this.trashUI.overlay &&
+                !this.trashUI.overlay.classList.contains('hidden');
+            const above = panelOpen
+                ? this.trashUI.overlay.getBoundingClientRect().top
+                : btn.top;
+            return { x: btn.left + btn.width / 2, y: above - 50 };
+        }
         return { x: program.destX, y: program.destY };
     }
 
@@ -2515,6 +2704,8 @@ class Game {
         // anything else already at the destination is left alone.
         const atDest = (x, y) => {
             if (program.destType === 'forge' && program.sides === 6) return false;
+            if (program.destType === 'spawner') return false;
+            if (program.destType === 'trash') return false;
             const dx = x + SHAPE_HALF - dest.x;
             const dy = y + SHAPE_HALF - dest.y;
             return dx * dx + dy * dy < SHAPE_SIZE * SHAPE_SIZE;
@@ -2591,7 +2782,8 @@ class Game {
             let moving = false;
             const now = Date.now();
             this.bots.forEach(bot => {
-                if (bot.phase === 'idle' || this.programmingBot === bot ||
+                if (bot.phase === 'idle' || bot.holdTicks > 0 ||
+                    this.programmingBot === bot ||
                     this.draggedBot === bot ||
                     (this.botPress && this.botPress.bot === bot)) return;
                 moving = true;
@@ -2618,6 +2810,7 @@ class Game {
     // no task, so deliveries, interruptions and reprogramming all
     // funnel through here.
     planBot(bot, instant) {
+        if (bot.holdTicks > 0 && !instant) return;
         if (bot.data.program) this.leaveForge(bot);
         bot.phase = 'idle';
         bot.targetId = null;
@@ -2638,10 +2831,13 @@ class Game {
             this.startBotMove(bot, target.x, target.y, 1, 'fetch', instant);
         } else {
             // Nothing to fetch: head home to the destination and wait.
-            // A forge bot waits beside the wheel, not in its centre.
+            // A forge bot waits beside the wheel, not in its centre;
+            // a hungry feeder waits close beside the hungry shape,
+            // following its wander (centres 90px apart, edges ~10px).
             const dest = this.botDestination(program);
-            const homeX = (program.destType === 'forge' ||
-                program.destType === 'hungry') ? dest.x + 150 : dest.x;
+            const homeX = program.destType === 'forge' ? dest.x + 150
+                : program.destType === 'hungry' ? dest.x + 90
+                : dest.x;
             const dx = Math.min(Math.max(homeX - SHAPE_HALF, 0),
                 window.innerWidth - SHAPE_SIZE);
             const dy = Math.min(Math.max(dest.y - SHAPE_HALF, 0),
@@ -2657,6 +2853,17 @@ class Game {
             if (this.programmingBot === bot || this.draggedBot === bot ||
                 (this.botPress && this.botPress.bot === bot)) return;
             if (this.state.botInForge === bot.data.id && !bot.data.program) return;
+            if (bot.holdTicks > 0 && !instant) {
+                bot.holdTicks--;
+                if (bot.holdTicks > 0) return;
+                // Proceed at this tick with a fresh animation clock:
+                // re-plan if idle, otherwise restart the current
+                // move from where the bot actually is.
+                if (bot.phase === 'idle') this.planBot(bot, instant);
+                else this.startBotMove(bot, bot.toX, bot.toY,
+                    Math.max(1, bot.ticksLeft), bot.phase, instant);
+                return;
+            }
             if (bot.interrupted) {
                 // Player grabbed its target or the bot itself: stop
                 // where it is and re-plan.
@@ -2754,6 +2961,43 @@ class Game {
             this.planBot(bot, instant);
             return;
         }
+        if (shape && program && program.destType === 'trash') {
+            if (this.state.trashSlot || this.state.trashBot) {
+                // Trash full: wait right above it holding the shape,
+                // retrying each tick until it is empty.
+                this.startBotMove(bot, bot.data.x, bot.data.y, 1,
+                    'wait', instant);
+                return;
+            }
+            // Into the trash, not deleted: the player still opens
+            // the trash and presses the pulsing icon to delete it.
+            bot.carryingId = null;
+            this.state.trashSlot = slotDataOf(shape);
+            this.removeShape(shape);
+            this.trashUI.render();
+            this.refreshCounter();
+            saveState(this.state);
+            this.planBot(bot, instant);
+            return;
+        }
+        if (shape && program && program.destType === 'spawner') {
+            const empty = this.state.rngSlots.indexOf(null);
+            if (empty === -1) {
+                // Spawner full: sit under it holding the shape and
+                // retry each tick until a slot frees up.
+                this.startBotMove(bot, bot.data.x, bot.data.y, 1,
+                    'wait', instant);
+                return;
+            }
+            bot.carryingId = null;
+            this.state.rngSlots[empty] = slotDataOf(shape);
+            this.removeShape(shape);
+            this.slots.render();
+            this.refreshCounter();
+            saveState(this.state);
+            this.planBot(bot, instant);
+            return;
+        }
         bot.carryingId = null;
         if (shape) {
             shape.element.style.zIndex = '';
@@ -2803,14 +3047,23 @@ class Game {
     // The centre slot rejects bots: a bot dropped on the forge
     // settles just outside the wheel instead of going in.
     settleBotOutsideForge(bot) {
-        const centre = this.forge.wheelCentre();
+        this.settleBotOutside(bot, this.forge, 140);
+    }
+
+    settleBotOutside(bot, ui, clear = 110) {
+        const panelOpen = ui.overlay &&
+            !ui.overlay.classList.contains('hidden');
+        const rect = (panelOpen ? ui.overlay : ui.btn)
+            .getBoundingClientRect();
+        const centre = { x: rect.left + rect.width / 2,
+            y: rect.top + rect.height / 2 };
         let dx = (bot.data.x + SHAPE_HALF) - centre.x;
         let dy = (bot.data.y + SHAPE_HALF) - centre.y;
         if (Math.hypot(dx, dy) < 1) { dx = 0; dy = -1; }
         const d = Math.hypot(dx, dy);
-        bot.data.x = Math.min(Math.max(centre.x + dx / d * 140 - SHAPE_HALF, 0),
+        bot.data.x = Math.min(Math.max(centre.x + dx / d * clear - SHAPE_HALF, 0),
             window.innerWidth - SHAPE_SIZE);
-        bot.data.y = Math.min(Math.max(centre.y + dy / d * 140 - SHAPE_HALF, 0),
+        bot.data.y = Math.min(Math.max(centre.y + dy / d * clear - SHAPE_HALF, 0),
             window.innerHeight - SHAPE_SIZE);
         this.positionBot(bot);
         saveState(this.state);
@@ -2820,6 +3073,7 @@ class Game {
 
     openRadialMenu(bot) {
         this.closeRadialMenu();
+        this.holdBot(bot);
         this.programmingBot = bot;
         // Paused in place while programming; dismissing the menu
         // without reprogramming resumes the current action.
@@ -2938,11 +3192,11 @@ class Game {
             menu.appendChild(btn);
         };
 
-        // Outer ring: number of sides (2..11) — most options, most room.
-        // No 12: merging past 11 wraps to a mixable circle, so a
-        // 12-sided shape never exists to fetch. Gaps for unseen.
-        for (let sides = 2; sides <= 11; sides++) {
-            addOption(2, sides - 2, 10, (btn) => {
+        // Outer ring: number of sides (2..9) — most options, most room.
+        // No 10: merging past 9 wraps to a mixable circle, so a
+        // 10-sided shape never exists to fetch. Gaps for unseen.
+        for (let sides = 2; sides <= MAX_SIDES; sides++) {
+            addOption(2, sides - 2, MAX_SIDES - 1, (btn) => {
                 btn.appendChild(createShapeElement(
                     { color: sel.color, sides, attributes: [] }, 'radial-icon'));
             }, sel.sides === sides, seen.sides.includes(sides),
@@ -3021,6 +3275,53 @@ class Game {
             program.destType = 'forge';
             program.destX = centre.x;
             program.destY = centre.y;
+            this.setBotProgram(bot, program);
+            this.planBot(bot, false);
+        }
+        return true;
+    }
+
+    // Tapping the spawner (button or panel) while picking a
+    // destination makes the spawner itself the destination: the
+    // bot deposits into the first empty slot, or sits under the
+    // spawner holding its shape until a slot frees up.
+    pickSpawnerDestination() {
+        if (!this.destinationPick) return false;
+        const { botId, program } = this.destinationPick;
+        this.destinationPick = null;
+        this.hideDestMarker();
+        this.clearDropHighlights();
+        const bot = this.bots.get(botId);
+        if (bot) {
+            const dest = this.botDestination(
+                { ...program, destType: 'spawner' });
+            program.destType = 'spawner';
+            program.destX = dest.x;
+            program.destY = dest.y;
+            this.setBotProgram(bot, program);
+            this.planBot(bot, false);
+        }
+        return true;
+    }
+
+    // Tapping the trash (icon or panel) while picking a
+    // destination makes the trash itself the destination: the bot
+    // puts shapes in the trash (not deleted — the player still
+    // opens it and presses the pulsing icon), or waits right
+    // above it holding its shape until the trash is empty.
+    pickTrashDestination() {
+        if (!this.destinationPick) return false;
+        const { botId, program } = this.destinationPick;
+        this.destinationPick = null;
+        this.hideDestMarker();
+        this.clearDropHighlights();
+        const bot = this.bots.get(botId);
+        if (bot) {
+            const dest = this.botDestination(
+                { ...program, destType: 'trash' });
+            program.destType = 'trash';
+            program.destX = dest.x;
+            program.destY = dest.y;
             this.setBotProgram(bot, program);
             this.planBot(bot, false);
         }
@@ -3214,7 +3515,7 @@ class Game {
     onTrashShapeDown(e) {
         this.recoverStaleDrag(e);
         if (this.draggedShape || this.pendingExtraction) return;
-        if (!this.state.trashSlot) return;
+        if (!this.state.trashSlot && !this.state.trashBot) return;
         this.pendingExtraction = {
             type: 'trash',
             startX: e.clientX, startY: e.clientY, pointerId: e.pointerId
@@ -3224,6 +3525,27 @@ class Game {
     beginExtraction(e) {
         const pending = this.pendingExtraction;
         this.pendingExtraction = null;
+
+        if (pending.type === 'trash' && this.state.trashBot) {
+            // Rescuing a bot: it comes back out as a dragged bot,
+            // program intact, and drops like any bot drag.
+            const program = this.state.trashBot.program;
+            this.state.trashBot = null;
+            this.trashUI.deleting = false;
+            this.trashUI.render();
+            const bot = this.addBot(e.clientX - SHAPE_HALF,
+                e.clientY - SHAPE_HALF, program);
+            if (!bot) return;
+            this.botPress = {
+                bot, pointerId: e.pointerId, moved: true,
+                startX: e.clientX, startY: e.clientY,
+                offsetX: SHAPE_HALF, offsetY: SHAPE_HALF
+            };
+            this.draggedBot = bot;
+            bot.el.style.zIndex = '3000';
+            saveState(this.state);
+            return;
+        }
 
         let slot;
         if (pending.type === 'rng') {
@@ -3317,7 +3639,8 @@ class Game {
                 this.removeShape(shape);
                 return;
             }
-            if (this.dragSource.type === 'trash' && this.state.trashSlot === null) {
+            if (this.dragSource.type === 'trash' && this.state.trashSlot === null &&
+                !this.state.trashBot) {
                 this.state.trashSlot = slotData;
                 this.trashUI.render();
                 this.removeShape(shape);
@@ -3448,7 +3771,7 @@ class Game {
                 this.draggedBot.el.style.zIndex = '';
                 this.draggedBot.pausedAt = null;
                 this.clearDropHighlights();
-                this.planBot(this.draggedBot, false);
+                this.holdBot(this.draggedBot);
                 this.draggedBot = null;
             } else if (this.botPress) {
                 this.botPress.bot.pausedAt = null;
@@ -3486,6 +3809,14 @@ class Game {
                 this.pickForgeDestination();
                 return;
             }
+            if (this.slots.checkDrop(e.clientX, e.clientY) !== -1) {
+                this.pickSpawnerDestination();
+                return;
+            }
+            if (this.trashUI.checkDrop(e.clientX, e.clientY)) {
+                this.pickTrashDestination();
+                return;
+            }
             if (this.state.hungry) {
                 const centre = this.hungryCentre();
                 if (Math.hypot(e.clientX - centre.x, e.clientY - centre.y) < 60) {
@@ -3520,7 +3851,12 @@ class Game {
             const bot = this.bots.get(botTarget.dataset.botId);
             if (bot) {
                 // Any press pauses the bot in place straight away,
-                // so a moving bot can actually be caught.
+                // so a moving bot can actually be caught. A carrying
+                // bot drops its shape right away, where it stands —
+                // clicking or moving a bot never carries along.
+                this.dropCarriedShape(bot);
+                bot.phase = 'idle';
+                bot.targetId = null;
                 if (!bot.pausedAt) bot.pausedAt = Date.now();
                 bot.el.style.setProperty('--bot-rotate', '0deg');
                 this.botPress = {
@@ -3582,6 +3918,14 @@ class Game {
                 const centre = this.forge.wheelCentre();
                 this.showDestMarker(centre.x, centre.y);
                 this.updateDropHighlights(e.clientX, e.clientY);
+            } else if (this.slots.checkDrop(e.clientX, e.clientY) !== -1) {
+                const dest = this.botDestination({ destType: 'spawner' });
+                this.showDestMarker(dest.x, dest.y);
+                this.updateDropHighlights(e.clientX, e.clientY);
+            } else if (this.trashUI.checkDrop(e.clientX, e.clientY)) {
+                const dest = this.botDestination({ destType: 'trash' });
+                this.showDestMarker(dest.x, dest.y);
+                this.updateDropHighlights(e.clientX, e.clientY);
             } else if (this.state.hungry &&
                 Math.hypot(e.clientX - this.hungryCentre().x,
                     e.clientY - this.hungryCentre().y) < 60) {
@@ -3642,11 +3986,21 @@ class Game {
                 this.draggedBot = null;
                 bot.el.style.zIndex = '';
                 this.clearDropHighlights();
-                if (this.trashUI.checkDrop(e.clientX, e.clientY)) {
-                    this.removeBot(bot); // destroyed, no refund
+                if (this.trashUI.checkDrop(e.clientX, e.clientY) &&
+                    !this.state.trashSlot && !this.state.trashBot) {
+                    // Same as a regular shape: the bot sits in the
+                    // trash (program kept), icon pulsing, until the
+                    // player drags it back out or presses to delete.
+                    this.state.trashBot = { program: bot.data.program };
+                    this.removeBot(bot);
+                    this.trashUI.render();
                 } else {
                     if (this.forge.checkDrop(e.clientX, e.clientY)) {
                         this.settleBotOutsideForge(bot);
+                    } else if (this.trashUI.checkDrop(e.clientX, e.clientY)) {
+                        // Trash occupied: settle beside it, like a
+                        // refused shape drop.
+                        this.settleBotOutside(bot, this.trashUI);
                     }
                     saveState(this.state);
                     // Resume from where it was dropped if the menu
@@ -3727,9 +4081,11 @@ class Game {
             return;
         }
 
-        // Drop on the trash panel or trash button: any shape fits
+        // Drop on the trash panel or trash button: any shape fits,
+        // unless a bot is already sitting in there — one occupant
+        // at a time, so nothing hides behind the bot preview.
         if (this.trashUI.checkDrop(e.clientX, e.clientY)) {
-            if (this.state.trashSlot === null) {
+            if (this.state.trashSlot === null && !this.state.trashBot) {
                 this.state.trashSlot = slotDataOf(this.draggedShape);
                 this.trashUI.render();
                 this.removeShape(this.draggedShape);
@@ -3819,12 +4175,12 @@ class Game {
                 if (idx > -1) this.state.shapes.splice(idx, 1);
             });
 
-            // Spawn new shape. A merge that would reach 12 sides wraps
-            // around instead: 12 sides already looks close to a circle,
+            // Spawn new shape. A merge that would reach 10 sides wraps
+            // around instead: past 9 the shapes are hard to tell apart,
             // so it becomes a mixable circle of the same colour.
             let newSides = shape.sides + 1;
             let newAttributes = [...shape.attributes];
-            if (newSides >= 12) {
+            if (newSides >= WRAP_SIDES) {
                 newSides = 2;
                 if (!newAttributes.includes('mixable')) newAttributes.push('mixable');
             }
@@ -3905,6 +4261,7 @@ class Game {
         this.state.rngSlots = imported.rngSlots;
         this.state.hexSlot = imported.hexSlot;
         this.state.trashSlot = imported.trashSlot;
+        this.state.trashBot = imported.trashBot;
         this.state.forgeEdges = imported.forgeEdges;
         this.state.formulaFed = imported.formulaFed;
         this.state.shapeBank = imported.shapeBank;

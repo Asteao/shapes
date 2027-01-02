@@ -43,7 +43,12 @@ body::before {
 
 #game-container {
     position: relative;
-    z-index: 1;
+    /* No z-index here: it would create a stacking context trapping
+       every board element under the UI layers (z-index 2000), no
+       matter their own z-index — a freshly forged bot (2600) and
+       the hungry shape (2100) rendered invisibly under the forge
+       wheel. Without it, board z-indexes compete globally and the
+       gradient (z-index 0) still sits behind everything. */
     width: 100%;
     height: 100%;
 }
@@ -851,6 +856,12 @@ p {
 }
 
 /* Shape shrinks away when the pulsing trash icon is pressed */
+/* A bot sitting in the trash renders like a board bot */
+.trash-bot-preview > svg {
+    width: 80px;
+    height: 80px;
+}
+
 #trash-overlay .preview-shape.deleting {
     transition: transform 0.35s ease-in, opacity 0.35s ease-in;
     transform: scale(0.1) rotate(20deg);
@@ -954,6 +965,13 @@ p {
     width: 368px;
     height: 368px;
     margin: -184px 0 0 -184px;
+    /* The layer is a square box around a circular menu: it must not
+       intercept taps itself, or the corners become a dead square
+       where tapping neither selects nor cancels. Only the segment
+       paths (below) take pointer events, so the menu's bounds are
+       the circle itself and corner taps fall through to the board,
+       which closes the menu. */
+    pointer-events: none;
 }
 
 .radial-segments > svg {
@@ -963,6 +981,7 @@ p {
 }
 
 .radial-segment {
+    pointer-events: auto;
     cursor: pointer;
     fill: rgba(52, 46, 102, 0.85);
     stroke: rgba(255, 255, 255, 0.28);
